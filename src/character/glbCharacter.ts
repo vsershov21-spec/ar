@@ -76,6 +76,8 @@ const ACT_CLIPS = new Set<string>([...Object.values(ACT_BODY), ...Object.values(
 /** клипы-сцены с предметом → шаблон holdAction (play перенаправляет) */
 const SCENE_HOLD: Record<string, string> = { idle_glitter_mirror: 'mirror', idle_kind_cocoa: 'cocoa' };
 /** клипы, которые во время шаблона с предметом / скейта не играются (тело ведёт шаблон): покой, речь, слушать */
+/** сколько шаблон «держать предмет» ждёт модель предмета в начале, с (потом идёт без неё, как раньше) */
+const HOLD_LOAD_WAIT = 2.5;
 const ACT_PASSIVE = /^(idle|idle_.*|talk|talk_.*|listen|blink)$/;
 
 /** кость → зона касания (ближайшая к точке попадания) */
@@ -350,7 +352,7 @@ export class GlbCharacter implements Character {
   readonly W: Record<string, number> = {};
   private gazeV = new THREE.Vector3();
   /** действие с предметом (holdAction.ts) или скейт (skateRig.ts): расписание поверх клипа покоя */
-  private act: { kind: 'hold'; id: string; spec: HoldSpec; t: number } | { kind: 'skate'; id: string; t: number; f: SkateFrame; dir: 1 | -1; wheel: number; fw?: THREE.Vector3; bw?: THREE.Vector3; order?: typeof SKATE_SHOW_ORDER } | null = null;
+  private act: { kind: 'hold'; id: string; spec: HoldSpec; t: number; wait?: number } | { kind: 'skate'; id: string; t: number; f: SkateFrame; dir: 1 | -1; wheel: number; fw?: THREE.Vector3; bw?: THREE.Vector3; order?: typeof SKATE_SHOW_ORDER } | null = null;
   /** куда смотрит голова на время действия (зеркальце, доска); null — как обычно */
   private actLook: THREE.Vector3 | null = null;
   /** нормаль ладони в системе кости кисти (по подушечкам BD_Pads) и пальцы [палец][фаланга 1..3] */
@@ -732,6 +734,14 @@ export class GlbCharacter implements Character {
   private solveGripFrame(dt: number) {
     const po = this.props?.object;
     this.gripDbg.on = false;
+    // поле расстояний предмета строится один раз (~26³ клеток: на слабом телефоне и на стенде — кадр 0,1–0,2 с) — пока
+    // предмет ещё не виден (растёт из искры с веса позы 0,3), а не в первом видимом кадре: там долгий кадр давал шаг
+    // роста кружки, который выталкивание не догоняло (e2e 13_attr_kind: 2,1–3,9 мм в фазе take)
+    if (!this.gripOff && po && !po.visible && this.props && this.act?.kind === 'hold') {
+      const pid = this.props.activeId ?? '';
+      const pd = PROPS[pid];
+      if (pd && !pd.free && !pd.both) this.sdfFor(pid, po);
+    }
     if (this.gripOff || !po || !po.visible || !this.props) return;
     const a = this.act;
     let side: 'Left' | 'Right', w: number, push: boolean, attach = false, pushW = 1;
@@ -783,7 +793,10 @@ export class GlbCharacter implements Character {
     const po = this.props?.object;
     if (!this.model || !po || !po.visible) return null;
     this.penBody ??= bodyMeshes(this.model);
-    this.object.updateWorldMatrix(true, false);
+    // кости — целиком (как перед отрисовкой): точки сетки считаются по matrixWorld костей, а мировые матрицы обновляет
+    // render. На стенде без отрисовки (e2e: gpu 'stub') часть костей (пальцы после хвата, голова, хвост) оставалась
+    // с матрицами прошлого кадра — замер «проникновения» зависел от того, что обновило их последним (флейк 13_attr)
+    this.object.updateWorldMatrix(true, true);
     const unit = this.object.getWorldScale(new THREE.Vector3()).y || 1;
     const a = this.act;
     return propPenetration(po, this.penBody, unit, stride, a?.kind === 'hold' && a.spec.use !== 'look');
@@ -1977,7 +1990,12 @@ export class GlbCharacter implements Character {
       if (this.collider?.exempt.size && a?.kind !== 'skate') this.collider.exempt.clear();
       return;
     }
-    a.t += dt;
+    // модель предмета ещё грузится (медленная сеть, слабый телефон, стенд под нагрузкой): шаблон ждёт её в начале (лапа
+    // внизу), а не идёт дальше без предмета — иначе кружка появлялась уже у морды в полный размер и выталкивание её из
+    // ладони не успевало (e2e 13_attr_kind: 2,1–3,9 мм). Не дольше HOLD_LOAD_WAIT — потом как раньше
+    const ready = !!this.props.object && this.props.activeId === a.spec.prop;
+    if (!ready && a.t === 0 && (a.wait ?? 0) < HOLD_LOAD_WAIT) a.wait = (a.wait ?? 0) + dt;
+    else a.t += dt;
     const f = holdPose(a.spec, a.t);
     if (f.phase === 'done') {
       this.actFace = null;
