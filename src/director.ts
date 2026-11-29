@@ -749,6 +749,10 @@ export class Director extends Emitter<DirectorEvents> {
 
   /** тело занято действием с предметом или скейтом */
   actBusy(): boolean {
+    // шаблон мог начать и сам персонаж (сцена какао/зеркальце через SCENE_HOLD) — режиссёр о нём тоже знает (MECH-03)
+    // персонаж с шаблонами (GlbCharacter.actState) знает точно: снятый им шаблон (MECH-04: play() поверх) — не занят
+    const ch = this.character as (Character & { actState?: unknown }) | undefined;
+    if (ch && 'actState' in ch) return !!ch.actState;
     return performance.now() < this.actUntil;
   }
   private stopAct() {
@@ -1290,6 +1294,11 @@ export class Director extends Emitter<DirectorEvents> {
     // ждём: сцена пробуждения и её салют (оркестратор считает их сценой «awake»), модель своего кота, кот не идёт — до 8 с
     const aw = this.d.awake;
     for (let i = 0; i < 80 && ((aw?.scenePlaying ?? aw?.active) || this.orch.blocking() || (this.charReady && !this.charReady(p)) || this.d.stage.walking); i++) await wait(100);
+    // модель своего кота на слабом телефоне / медленной сети грузится дольше 8 с: предмет не пропускаем молча — ждём
+    // модель ещё до 30 с (ревью QA-22: на нагруженном стенде предмет появления пропадал), сцена и ходьба — как выше
+    for (let i = 0; i < 300 && this.charReady && !this.charReady(p) && gen === this.attrGen && this.persona.id === p; i++) await wait(100);
+    if (gen === this.attrGen && this.persona.id === p && this.charReady && !this.charReady(p)) return this.log(`предмет появления ${act} пропущен: модель ${p} не загрузилась`);
+    for (let i = 0; i < 40 && ((aw?.scenePlaying ?? aw?.active) || this.orch.blocking() || this.d.stage.walking); i++) await wait(100);
     if (gen !== this.attrGen || this.persona.id !== p || !this.state.appeared || this.state.phase === 'gone' || this.state.phase === 'switching') return;
     if (this.actBusy() || this.dozing || this.orch.blocking()) return this.log(`предмет появления ${act} пропущен: кот занят`);
     const ord = this.orch.request('appear');
@@ -1962,10 +1971,11 @@ export class Director extends Emitter<DirectorEvents> {
     this.turnStep(playing && !this.actBusy());
     this.orchTick();
     // idle-набор характера с весами (в дрёме — нет)
-    if (playing && !this.dozing && !v.speaking && this.character?.currentClip === 'idle' && !this.d.stage.walking) {
+    // (не посреди игры-диалога и не с предметом в лапе; варианты — через calmIdles, как у ClipState: ревью MECH-03)
+    if (playing && !this.dozing && !v.speaking && !this.state.dialog && !this.actBusy() && this.character?.currentClip === 'idle' && !this.d.stage.walking) {
       if ((this.idleT += dt) > 8 + Math.random() * 4) {
         this.idleT = 0;
-        const clip = runtimeClip(this.personas.pickIdle());
+        const clip = runtimeClip(this.personas.pickIdle(undefined, true));
         // вариант покоя — один проход: петля (idle_breathe, наушники) иначе играла до конца сессии, currentClip
         // переставал быть 'idle' — больше ни вариантов, ни «говорящего» тела на репликах (docs/qa/BUGS.md № 22)
         if (clip && clip !== 'idle') this.character.play(clip, CLIPS[clip].loop ? { loop: false } : {});

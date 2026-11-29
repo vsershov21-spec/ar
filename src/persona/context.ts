@@ -5,6 +5,7 @@
  * fxTuning, наклейки, палитру и ambience. Модули не хранят характер у себя — подписываются на change.
  */
 import { Emitter } from '../core/emitter';
+import { calmIdles } from '../character/clipState';
 import type { ContentBundle } from './content';
 import { LinePicker, type PickOptions, type PickedLine } from './picker';
 import type { Persona, PersonaId } from './types';
@@ -80,8 +81,12 @@ export class PersonaContext extends Emitter<{ change: { from: PersonaId; to: Per
   }
 
   /** случайный idle-клип с учётом весов */
-  pickIdle(r = this.random()): string {
-    const idles = this.persona.idles;
+  /**
+   * вариант покоя по весам. calm — без «чёрного списка» аудита (clipState IDLE_SKIP: наушники со швом, скейт без доски,
+   * какао/зеркальце — те сами берут предмет шаблоном и кнопка потом ставила тело сквозь кружку; ревью MECH-03)
+   */
+  pickIdle(r = this.random(), calm = false): string {
+    const idles = calm ? calmIdles(this.persona.idles) : this.persona.idles;
     const total = idles.reduce((s, i) => s + i.weight, 0);
     let x = r * total;
     for (const i of idles) if ((x -= i.weight) < 0) return i.clip;

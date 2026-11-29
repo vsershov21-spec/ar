@@ -75,6 +75,8 @@ const ACT_CLIPS = new Set<string>([...Object.values(ACT_BODY), ...Object.values(
 
 /** клипы-сцены с предметом → шаблон holdAction (play перенаправляет) */
 const SCENE_HOLD: Record<string, string> = { idle_glitter_mirror: 'mirror', idle_kind_cocoa: 'cocoa' };
+/** клипы, которые во время шаблона с предметом / скейта не играются (тело ведёт шаблон): покой, речь, слушать */
+const ACT_PASSIVE = /^(idle|idle_.*|talk|talk_.*|listen|blink)$/;
 
 /** кость → зона касания (ближайшая к точке попадания) */
 const BONE_ZONE: Record<string, TouchZone> = {
@@ -1249,6 +1251,16 @@ export class GlbCharacter implements Character {
     // сцены «какао» / «зеркальце» (инициатива режиссёра, дом, реакции) — шаблоном «держать предмет», а не клипом-опорой
     // с реквизитом на смещении от кисти (на листе 20.11 зеркальце висело над лапой)
     const tpl = SCENE_HOLD[clip];
+    // идёт шаблон (скейт, какао, зеркальце…): тело ведёт он. Покой, речь, варианты покоя — не перебивают (раньше
+    // клип тела вставал под кружку/доску: онборд, наклейки, прощание — ревью MECH-04); осознанный клип тела (прыжок,
+    // «показать на кнопку», убежать) — сначала снимает шаблон (предмет уходит искрой), потом играет
+    if (this.act && !opts.force) {
+      if (ACT_PASSIVE.test(clip) || tpl) {
+        if (opts.onEnd) queueMicrotask(opts.onEnd);
+        return;
+      }
+      this.cancelAct();
+    }
     // раскраска (в лапе баллончик / кисть): сцену с предметом не начинаем — кисть «пили» фазами чашки (аудит 21.11)
     if (tpl && (this.toolIK.mode !== 'off' || this.props?.holding)) return void this.clips.play('idle_breathe', { ...opts, loop: true });
     if (tpl && !this.act && this.model && this.runAct(tpl)) return;
