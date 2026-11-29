@@ -148,10 +148,13 @@ describe('AR_REQUIRE_EXTRA=1: сборка на сервере падает гр
       expect(run('scripts/voice/attach-extra.mjs', { AR_EXTRA_PUBLIC: path.join(tmp, 'нет'), AR_REQUIRE_EXTRA: '' }).status).toBe(0);
       return;
     }
-    fs.mkdirSync(path.join(tmp, 'models'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'models/secret.glb'), 'x');
-    fs.chmodSync(path.join(tmp, 'models/secret.glb'), 0o000);
-    expect(run('scripts/voice/attach-extra.mjs', { AR_EXTRA_PUBLIC: tmp, AR_REQUIRE_EXTRA: '1' }).status).toBe(1);
+    const src = path.join(tmp, 'extra'), out = path.join(tmp, 'dist');
+    fs.mkdirSync(path.join(src, 'models'), { recursive: true });
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(src, 'models/secret.glb'), 'x');
+    fs.chmodSync(path.join(src, 'models/secret.glb'), 0o000);
+    expect(run('scripts/voice/attach-extra.mjs', { AR_EXTRA_PUBLIC: src, AR_DIST: out, AR_REQUIRE_EXTRA: '1' }).status).toBe(1);
+    expect(run('scripts/voice/attach-extra.mjs', { AR_EXTRA_PUBLIC: src, AR_DIST: out, AR_REQUIRE_EXTRA: '' }).status).toBe(0);
   });
 });
 

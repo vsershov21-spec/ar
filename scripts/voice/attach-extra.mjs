@@ -85,7 +85,7 @@ if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const candidates = [process.env.AR_EXTRA_PUBLIC, '/srv/ar-extra', '/var/lib/vershov-commander/ar/public-extra'].filter(Boolean);
   const src = candidates.find(readableDir) ?? '';
-  const dist = path.join(root, 'dist');
+  const dist = process.env.AR_DIST ? path.resolve(process.env.AR_DIST) : path.join(root, 'dist'); // AR_DIST — тесты
   const strict = process.env.AR_REQUIRE_EXTRA === '1';
   let bad = '';
   try {
