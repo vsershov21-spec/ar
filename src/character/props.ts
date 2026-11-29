@@ -224,6 +224,9 @@ export class PropRig {
           this.active = { clip, obj: this.make(proto, def), def, hand };
           this.paint(this.active.obj);
           this.root.add(this.active.obj);
+          // модель пришла между кадрами: сразу на место и в размер кадра (раньше до следующего кадра висела в полный
+          // размер в позе загрузки — e2e 13_attr_glitter: зеркальце в 44 мм от кисти на первом кадре)
+          this.update(this.lastClip);
         });
     }
     const a = this.active;

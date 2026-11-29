@@ -183,7 +183,9 @@ function rawSkatePose(t: number, out?: SkateFrame, order: readonly SkatePh[] = O
       f.boardScale = Math.min(1, ss(k / 0.4) * 1.06 - 0.06 * ss((k - 0.4) / 0.2));
       f.lift = up * 0.1;
       f.standOn = D * ss((k - 0.25) / 0.45);
-      f.feetW = ss((k - 0.15) / 0.45);
+      // стопы ложатся на деку к приземлению (подскок кончается на k = 0,75): раньше вес 1 был уже с k ≈ 0,6, когда
+      // тело ещё 4–6 см в воздухе — IK тянул ноги в струну к недостижимой деке (e2e 13_attr_hooligan: 5,7–6,6 мм)
+      f.feetW = ss((k - 0.22) / 0.55);
       f.crouch = k < 0.15 ? 0.35 * ss(k / 0.15) : k > 0.7 ? 0.4 * Math.sin(((k - 0.7) / 0.3) * Math.PI) + 0.2 * ss((k - 0.85) / 0.15) : 0.1;
       f.arms = 0.6 * ss(k / 0.5);
       f.spark = k < 0.5 ? 1 - k * 2 : 0;

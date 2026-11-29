@@ -217,3 +217,17 @@ describe('канон модели под углом (зеркальце Tripo)',
     expect(head.y - handle.y).toBeGreaterThan(0.6);
   });
 });
+
+describe('выезд на скейте при появлении (skate_show): стопы на деке — только когда тело приземлилось', () => {
+  it('rise: вес стоп на деке 1 (onDeck) — подскок уже кончился (тело не выше 1 см): иначе IK тянет ноги в струну', async () => {
+    const { SKATE_SHOW_ORDER, SKATE_SHOW_TOTAL } = await import('../src/character/skateRig');
+    let checked = 0;
+    for (let t = 0; t < SKATE_SHOW_TOTAL; t += 1 / 240) {
+      const f = skatePose(t, undefined, SKATE_SHOW_ORDER);
+      if (f.phase !== 'rise' || f.feetW <= 0.99) continue;
+      checked++;
+      expect(f.lift, `k=${f.k.toFixed(3)}`).toBeLessThan(0.01);
+    }
+    expect(checked).toBeGreaterThan(10);
+  });
+});
