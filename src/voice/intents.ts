@@ -2,10 +2,13 @@
  * Разбор намерений ребёнка — локально, без сети и LLM. Словарь — content/intents.ru.json (правит продукт).
  *
  *  1. Нормализация: нижний регистр, ё→е, без знаков.
- *  2. Сравнение слов: точно → по основе (стемминг-lite: срезаем частые окончания) → по префиксу
- *     (в словаре можно писать основу: «жвачк») → Левенштейн ≤ 1 для слов длиннее 4 букв («сальта», «таньцуй»).
+ *  2. Сравнение слов: точно → по основе (стемминг-lite: срезаем частые окончания) → по префиксу — только для основ,
+ *     явно помеченных в словаре («денежк*» или основа без окончания: «жвачк», «рубл») → Левенштейн ≤ 1 только для слов
+ *     длиннее 4 букв с той же первой буквой («сальта», «таньцуй»). Короткие основы не сравниваются «на похожесть»:
+ *     иначе «меня» ≈ «смени», «покажи» ≈ «пока», «друг» ≈ «другого» (ревью 30.11, MECH-01).
  *  3. Фраза из нескольких слов должна встретиться по порядку (между словами допускается одно лишнее).
- *  4. Порядок = приоритет: безопасность (sad, scared) проверяется первой и выигрывает при любом совпадении.
+ *  4. Порядок = приоритет: безопасность (sad, scared, hurt, lost) проверяется первой и выигрывает при любом совпадении.
+ *     hurt — «мне больно», «меня бьют / обижают / дразнят»; lost — «я потерялся», «я один дома» (MECH-02).
  *  5. context: only_after_question — интент работает только в окне ответа на вопрос кота
  *     (окно открывает VoiceEngine.listen() или реплика кота, заканчивающаяся на «?»).
  *  6. Уверенность < 0.6 → unknown.
@@ -18,7 +21,7 @@ import dialogsData from '../../content/dialogs.json';
 import namesRaw from '../../content/names.ru.txt?raw';
 
 export type IntentId =
-  | 'sad' | 'scared' | 'echo_stop' | 'echo_start' | 'bye' | 'hello' | 'money' | 'sberkids' | 'brother_ask' | 'name_ask'
+  | 'sad' | 'scared' | 'hurt' | 'lost' | 'echo_stop' | 'echo_start' | 'bye' | 'hello' | 'money' | 'sberkids' | 'brother_ask' | 'name_ask'
   | 'age_ask' | 'choose_hooligan' | 'choose_kind' | 'choose_glitter' | 'switch' | 'flip' | 'jump' | 'dance' | 'sit'
   | 'wave' | 'sing' | 'gum' | 'stickers' | 'riddle' | 'joke' | 'help' | 'bored' | 'compliment' | 'rude' | 'thanks' | 'yes' | 'no' | 'skip'
   // мини-игры и частые детские вопросы (ночь 18.11, docs/scenario/CONTENT_NIGHT.md)
@@ -99,18 +102,31 @@ export function lev(a: string, b: string, max = 1): number {
   return prev[b.length];
 }
 
+/**
+ * Основы со «звёздочкой» из словаря: префикс разрешён только им («денежк*», «жвачк», «наклейк», «рубл»). Звёздочку
+ * normalize срезает, поэтому основы собираются из сырых фраз (и слова-основы без окончания: «согласная + к», «рубл»).
+ */
+export const PREFIX_STEMS = new Set<string>();
+const isStemWord = (raw: string) => raw.endsWith('*') || /[бвгджзклмнпрстфхцчшщй]к$/.test(raw) || raw === 'рубл';
+const addStems = (phrases: string[]) => {
+  for (const ph of phrases) for (const w of ph.toLowerCase().replace(/ё/g, 'е').split(/\s+/)) if (isStemWord(w)) PREFIX_STEMS.add(normalize(w));
+};
+
 /** насколько слово ребёнка tw похоже на слово словаря pw: 0..1 */
 export function wordScore(pw: string, tw: string): number {
   if (pw === tw) return 1;
   const sp = stem(pw), st = stem(tw);
   if (sp === st && sp.length >= 3) return 0.92;
-  if (pw.length >= 4 && tw.startsWith(pw)) return 0.88; // в словаре — основа («жвачк»)
+  if (PREFIX_STEMS.has(pw) && tw.startsWith(pw)) return 0.88; // в словаре — основа («жвачк», «денежк*»)
   if (st.length >= 4 && sp.length >= 4 && (st.startsWith(sp) || sp.startsWith(st))) return 0.85;
-  if (pw.length > 4 && tw.length >= 4 && (lev(pw, tw) <= 1 || lev(sp, st) <= 1)) return 0.78;
+  // Левенштейн — только длинные слова с той же первой буквой (опечатки распознавания: «сальта», «танцуи»);
+  // по основам — только если обе основы не короче 5 букв («семья» ≠ «сесть», «смелый» ≠ «смени»)
+  const fuzzy = pw.length > 4 && tw.length >= 4 && pw[0] === tw[0];
+  if (fuzzy && (lev(pw, tw) <= 1 || (sp.length >= 5 && st.length >= 5 && lev(sp, st) <= 1))) return 0.78;
   // мягкий знак и «тс/ц» — частые детские/распознавательные ошибки («таньцуй»)
   const soft = (s: string) => s.replace(/ь/g, '').replace(/тс/g, 'ц');
-  if (pw.length > 4 && soft(pw) !== pw && lev(soft(pw), soft(tw)) <= 1) return 0.76;
-  if (tw.length > 4 && soft(tw) !== tw && lev(stem(soft(pw)), stem(soft(tw))) <= 1) return 0.74;
+  if (fuzzy && soft(pw) !== pw && lev(soft(pw), soft(tw)) <= 1) return 0.76;
+  if (fuzzy && soft(tw) !== tw && lev(stem(soft(pw)), stem(soft(tw))) <= 1) return 0.74;
   return 0;
 }
 
@@ -143,19 +159,27 @@ export function phraseScore(p: string[], words: string[]): number {
   return best + 0.04 * (p.length - 1); // может быть > 1 — для ранжирования; наружу отдаём ≤ 1
 }
 
+addStems((data as { intents: { phrases: string[] }[] }).intents.flatMap((r) => r.phrases));
 const RULES: Rule[] = (data as { intents: { intent: string; phrases: string[]; context?: string }[] }).intents.map((r) => ({
   intent: r.intent === 'change_persona' ? 'switch' : r.intent,
   raw: r.phrases,
   phrases: r.phrases.map((p) => normalize(p).split(' ')),
   context: r.context,
 }));
-// Дополнения к словарю (то, что уже понимал прототип): смена характера и деньги
+// Дополнения к словарю (то, что уже понимал прототип): смена характера и деньги. Смена — только фразами
+// («смени кота», «давай другого»): одиночные «другой», «смени», «поменяй» ловили «друг», «меня», «мой друг» (MECH-01)
 const EXTRA: Rule[] = [
-  { intent: 'switch', raw: [], phrases: [['давай', 'другого'], ['другого'], ['смени'], ['поменяй'], ['другой'], ['новый', 'образ']] },
+  { intent: 'switch', raw: [], phrases: [['давай', 'другого'], ['смени', 'кота'], ['поменяй', 'кота'], ['другого', 'кота'], ['другой', 'кот'], ['новый', 'образ']] },
   { intent: 'money', raw: [], phrases: [['баланс'], ['сколько', 'денег'], ['сколько', 'на', 'карте'], ['рубл'], ['кэшбэк'], ['кешбек']] },
 ];
+addStems(['рубл']);
 const REFUSALS = ((data as any).nameRefusals as string[]).map((p) => normalize(p).split(' '));
-const SAFETY = new Set(['sad', 'scared']);
+const SAFETY = new Set(['sad', 'scared', 'hurt', 'lost']);
+export const SAFETY_INTENTS: ReadonlySet<string> = SAFETY;
+/** «пока не знаю», «пока подожди», «пока что» — это не прощание (MECH-16) */
+const NOT_BYE = /(^| )пока (не|подожди|подождите|что|еще|я|мы|ты|он|она|думаю)( |$)/;
+/** однословные фразы, которые считаются, только когда сказаны целиком: «не» — ответ «нет», а «не уходи» — нет (MECH-16) */
+const WHOLE_ONLY = new Set(['не']);
 
 /** Словарь имён: нормализованная форма → как писать */
 export const NAMES = new Map<string, string>();
@@ -199,15 +223,18 @@ export function matchIntent(raw: string, ctx: IntentContext = {}): IntentMatch {
   let best: IntentMatch = none;
   for (const r of [...RULES, ...EXTRA]) {
     if (r.context === 'only_after_question' && !ctx.question) continue;
-    let sc = 0, ph = '';
+    let sc = 0, ph = '', plen = 0;
     r.phrases.forEach((p, i) => {
+      if (p.length === 1 && WHOLE_ONLY.has(p[0]) && words.some((w) => w !== p[0])) return;
+      if (r.intent === 'bye' && p[0] === 'пока' && NOT_BYE.test(text)) return;
       const s = phraseScore(p, words);
-      if (s > sc) (sc = s), (ph = r.raw[i] ?? p.join(' '));
+      if (s > sc) (sc = s), (ph = r.raw[i] ?? p.join(' ')), (plen = p.length);
     });
     if (!sc) continue;
     if (ctx.expect?.includes(r.intent)) sc += 0.08;
     // безопасность — первой: любое уверенное совпадение сразу
-    if (SAFETY.has(r.intent) && sc >= 0.74) return { intent: r.intent as IntentId, confidence: Math.min(1, sc), phrase: ph, text };
+    // (одно слово «на похожесть» — «больно» ≈ «большой» — не сразу, а наравне с остальными)
+    if (SAFETY.has(r.intent) && sc >= (plen > 1 ? 0.74 : 0.85)) return { intent: r.intent as IntentId, confidence: Math.min(1, sc), phrase: ph, text };
     if (sc > best.confidence + 1e-9) best = { intent: r.intent as IntentId, confidence: sc, phrase: ph, text };
   }
   // кот спросил имя: одно-два слова без явного интента — имя, но только из словаря имён; другое слово —
