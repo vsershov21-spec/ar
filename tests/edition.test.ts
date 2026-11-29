@@ -65,11 +65,20 @@ describe('редакции: параметры адреса', () => {
     expect(filterSearch('?from=test&anycard', 'mvp').search).toBe('from=test'); // anycard — только lab
   });
   it('пилот — как MVP: отладка только со страницы /test, новые игры — никогда; кровать — да', () => {
-    expect(filterSearch('?debug&anycard&flow=doze&nocard&glb=x.glb', 'pilot').search).toBe('debug');
+    // служебные параметры в пилоте — только с явной меткой ?from=test (ревью 30.11): ссылка, которой поделились, их не несёт
+    expect(filterSearch('?debug&anycard&flow=doze&nocard&glb=x.glb', 'pilot').search).toBe('');
+    expect(filterSearch('?debug&tracker=debug&synth&reset=1&progress=0&src=bank1&noanalytics', 'pilot').search).toBe('src=bank1&noanalytics');
+    expect(filterSearch('?from=test&debug&tracker=mindar&synth&reset=1', 'pilot').search).toBe('from=test&debug&tracker=mindar&synth&reset=1');
+    // корень MVP и lab — как было
+    expect(filterSearch('?debug&reset=1&synth', 'mvp').search).toBe('debug&reset=1&synth');
     expect(filterSearch('?from=test&flow=riddle&nocard=off', 'pilot').search).toBe('from=test&flow=riddle&nocard=off');
     for (const g of NEW_GAMES) expect(filterSearch(`?from=test&flow=${g}`, 'pilot').search).toBe('from=test');
     expect(filterSearch('?from=test&flow=home&zone=bedroom&bed=sleep', 'pilot').search).toBe('from=test&flow=home&zone=bedroom&bed=sleep');
-    expect(fromTestPage('', 'https://ar.vershov.com/mvp/test/')).toBe(true);
+    expect(fromTestPage('', 'https://ar.vershov.com/mvp/test/', 'mvp')).toBe(true);
+    // пилот: переход со страницы /test без метки — не «для нас» (только явная ?from=test)
+    expect(fromTestPage('', 'https://ar.vershov.com/test/', 'pilot')).toBe(false);
+    expect(filterSearch('?nocard', 'pilot', 'https://ar.vershov.com/test/').search).toBe('');
+    expect(fromTestPage('?from=test', '', 'pilot')).toBe(true);
   });
   it('lab оставляет всё', () => {
     const q = '?debug&anycard&grab=bitmap&flow=rps&nocard';

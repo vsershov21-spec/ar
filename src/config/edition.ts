@@ -84,6 +84,7 @@ export const FEATURES = {
   'anims.meshy': { mvp: false, lab: true, pilot: true, note: 'клипы Meshy Text-to-Motion из /models/anims/meshy/manifest.json поверх anims_v1 (character/meshyClips.ts; GlbCharacter.load — точка входа); ?meshy=0 — без них' },
   'asr.web': { mvp: false, lab: true, pilot: false, note: '?asr=web — распознавание Web Speech (в Chrome звук уходит на серверы Google): только lab, в MVP и пилоте параметр вырезается — всегда офлайн Vosk (voice/asr.ts makeAsr)' },
   'debug.flows': { mvp: false, lab: true, pilot: false, note: 'тестовые флоу и ускорения ?flow=… (src/debug/flows.ts); в MVP — только со страницы /test (?from=test)' },
+  'debug.params': { mvp: true, lab: true, pilot: false, note: 'служебные параметры ?debug (DebugTracker вместо камеры, панель), ?tracker=…, ?synth (синтез вместо записей), ?reset=1 (стереть прогресс), ?progress=0: в пилоте /mvp — только с явной меткой ?from=test (ревью 30.11, P2); корень MVP и lab — как было' },
   'tracker.nocard': { mvp: false, lab: true, pilot: false, note: '?nocard — кот на столе без карты; в MVP — только со страницы /test' },
   'card.anycard': { mvp: false, lab: true, pilot: false, note: '?anycard — кот садится на любой прямоугольник (без проверки «это карта Сбера»)' },
   'card.grabExperimental': { mvp: false, lab: true, pilot: false, note: '?grab=bitmap|frame — экспериментальная подача кадра в воркер (cardTracker); ?grab=main остаётся' },
@@ -133,6 +134,12 @@ export const PARAMS: Record<string, { feature: FeatureId; test?: boolean; keep?:
   meshyreport: { feature: 'anims.meshy', test: true }, // ?meshyreport — таблица клипов Meshy во вкладке «Тест» (ui/deskPanel.ts)
   q: { feature: 'debug.flows', test: true }, // ?q=low|mid|high|min — уровень качества (src/config/perf.ts, docs/PERF.md); lab и /test
   hud: { feature: 'debug.flows', test: true }, // ?hud — FPS-метр в lab (со страницы /test он и так виден: src/debug/fpsMeter.ts)
+  // служебные (debug.params): ребёнок по QR их не получит, но ссылка, которой поделились, — может; в пилоте только с ?from=test
+  debug: { feature: 'debug.params', test: true }, // app.ts: DebugTracker вместо камеры и карты, панель отладки
+  tracker: { feature: 'debug.params', test: true }, // ?tracker=mindar|debug|nocard — другой трекер
+  synth: { feature: 'debug.params', test: true }, // director/voicePlayer: синтез браузера вместо записей
+  reset: { feature: 'debug.params', test: true }, // progress/index.ts: ?reset=1 — стереть прогресс устройства
+  progress: { feature: 'debug.params', test: true }, // progress/index.ts: ?progress=0 — без сервера прогресса
 };
 
 /**
@@ -144,8 +151,13 @@ export const OFF_SWITCH: Partial<Record<FeatureId, string>> = { awake: 'awake=0'
 /** метка ссылок страницы /test */
 export const TEST_MARK = 'from';
 
-export function fromTestPage(search: string, referrer = ''): boolean {
+/**
+ * Ссылка «для нас» (страница /test): метка ?from=test или переход со страницы /test (referrer).
+ * Пилот /mvp (дети) — только явная метка ?from=test: по referrer не открываем (ревью 30.11, P2; docs/EDITIONS.md).
+ */
+export function fromTestPage(search: string, referrer = '', edition: Edition = EDITION): boolean {
   if (new URLSearchParams(search).get(TEST_MARK) === 'test') return true;
+  if (edition === 'pilot') return false;
   try {
     return !!referrer && /^\/((lab|mvp)\/)?test(\/|$)/.test(new URL(referrer).pathname);
   } catch {
@@ -155,7 +167,7 @@ export function fromTestPage(search: string, referrer = ''): boolean {
 
 /** чистая функция: какой query останется в редакции (без «?»). Пары без «=» (?debug) сохраняются как есть */
 export function filterSearch(search: string, edition: Edition = EDITION, referrer = ''): { search: string; removed: string[]; added: string[] } {
-  const test = fromTestPage(search, referrer);
+  const test = fromTestPage(search, referrer, edition);
   const removed: string[] = [];
   const parts = search.replace(/^\?/, '').split('&').filter(Boolean);
   const kept = parts.filter((part) => {
