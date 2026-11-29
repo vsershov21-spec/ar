@@ -31,7 +31,8 @@ export type Emote = 'neutral' | 'happy' | 'angry' | 'wink' | 'blink' | 'smirk';
 
 export interface PlayOptions {
   loop?: boolean;
-  onEnd?: () => void;
+  /** клип доиграл; cancelled — клип ждал в очереди под «номером» и так и не заиграл (устарел или его сменил другой) */
+  onEnd?: (cancelled?: boolean) => void;
   /** сменить клип сразу, даже если идёт «номер» в защищённом окне (ClipState.protects) */
   force?: boolean;
 }

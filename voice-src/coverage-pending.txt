@@ -1,0 +1,4 @@
+# События, чьи реплики уже в content/, но ещё не озвучены ElevenLabs (scripts/voice/coverage.mjs по ним не падает).
+# Озвучили — убрать строку.
+hurt
+lost

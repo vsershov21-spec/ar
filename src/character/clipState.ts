@@ -97,7 +97,7 @@ export class ClipState {
   play(name: string, opts: PlayOptions = {}): string {
     if (name === 'none') return this.cur.id;
     if (name === 'idle') {
-      this.queued = null;
+      this.dropQueued();
       this.requested = 'idle';
       this.idleMode = true;
       this.startIdle(opts.onEnd);
@@ -117,14 +117,22 @@ export class ClipState {
       return def.id;
     }
     if (!opts.force && this.protects(def.id)) {
+      this.dropQueued();
       this.queued = { name, opts, at: this.time };
       return def.id;
     }
-    this.queued = null;
+    this.dropQueued();
     this.idleMode = false;
     this.requested = name;
     this.switchTo(this.track(def, opts.loop, opts.onEnd));
     return def.id;
+  }
+
+  /** ждавший клип снят, так и не заиграв: его onEnd всё равно зовётся (cancelled) — цепочки не висят (MECH-13) */
+  private dropQueued() {
+    const q = this.queued;
+    this.queued = null;
+    q?.opts.onEnd?.(true);
   }
 
   /** текущий «номер» ещё в защищённом окне и новый клип ниже приоритетом */
@@ -194,7 +202,7 @@ export class ClipState {
     }
     // очередь: окно «номера» кончилось (или он сам кончился) — играет ждавший клип, если не устарел
     const q = this.queued;
-    if (q && this.time - q.at > QUEUE_TTL_S) this.queued = null;
+    if (q && this.time - q.at > QUEUE_TTL_S) this.dropQueued();
     else if (q && !this.protects(resolveClip(q.name, this.persona)?.id ?? q.name)) {
       this.queued = null;
       this.play(q.name, { ...q.opts, force: true });

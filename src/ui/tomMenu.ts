@@ -349,7 +349,7 @@ export class TomMenu {
   }
   private progText() {
     const n = this.progress();
-    return n.tried >= n.total ? `Ты попробовал всё — ${n.total} из ${n.total}!` : `Открыто ${n.tried} из ${n.total}. Ищи кнопки с красной точкой!`;
+    return n.tried >= n.total ? `Всё открыто — ${n.total} из ${n.total}!` : `Открыто ${n.tried} из ${n.total}. Ищи кнопки с красной точкой!`;
   }
   private isNew(it: CatalogItem) {
     return !('ui' in it.run) && !this.h.tried.has(it.id);
@@ -475,7 +475,7 @@ export class TomMenu {
       this.tipTimer = window.setTimeout(() => {
         fired = true;
         const it = cur();
-        this.showTip(b, disabledReason(it, this.ctxNow) ?? `${TIP[it.id] ?? it.label}${this.isNew(it) ? ' — ещё не пробовал!' : ''}`);
+        this.showTip(b, disabledReason(it, this.ctxNow) ?? `${TIP[it.id] ?? it.label}${this.isNew(it) ? ' — новое!' : ''}`);
       }, 480);
     });
     const cancel = () => clearTimeout(this.tipTimer);

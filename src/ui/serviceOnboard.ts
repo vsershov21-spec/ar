@@ -64,6 +64,8 @@ export const SHOW_SVG: Record<string, string> = {
   icecream: '<svg viewBox="0 0 24 24"><path d="M8.2 11.5h7.6L12.6 21a.6.6 0 0 1-1.2 0z" fill="#e8a65a"/><path d="M9.4 13.4l4.6 3M14.6 13.4l-4.4 3.4" stroke="#c07a2c" stroke-width=".9"/><circle cx="9.6" cy="9.6" r="3.2" fill="#ff9fc2"/><circle cx="14.4" cy="9.6" r="3.2" fill="#fff3c4"/><circle cx="12" cy="6.4" r="3.3" fill="#9be2c4"/><circle cx="12.6" cy="4.8" r=".9" fill="#ff4d4d"/></svg>',
   fast: '<svg viewBox="0 0 24 24"><path d="M5 16.5h7.6l3-8.5H18" fill="none" stroke="#ff335f" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="17" r="2.2" fill="#14201a"/><circle cx="17.5" cy="17" r="2.2" fill="#14201a"/><path d="M1.5 10h4M2.5 13h3" stroke="#ffb3c4" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
+/** монеток копилки в полёте одновременно не больше (спам тапами, MECH-12) */
+export const PIG_COINS_MAX = 2;
 const COIN_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#ffc83a"/><circle cx="12" cy="12" r="6.6" fill="#ffd966" stroke="#e0a400" stroke-width="1.2"/><path d="M10 9h3a1.8 1.8 0 0 1 0 3.6h-3V9zm0 3.6v3M9 14.2h3.6" stroke="#b07a00" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>';
 const TOUR_SVG: Record<string, string> = {
   piggy: '<svg viewBox="0 0 48 48"><ellipse cx="24" cy="27" rx="15" ry="11.5" fill="#ff9fc2"/><circle cx="35.5" cy="26" r="4.6" fill="#ffb6d0"/><circle cx="34.5" cy="25.6" r=".9" fill="#7a2e4a"/><circle cx="36.8" cy="25.6" r=".9" fill="#7a2e4a"/><circle cx="29" cy="21" r="1.4" fill="#4a1d2e"/><path d="M14 17.5l2.5-5 3.5 4.5" fill="#ff9fc2"/><rect x="20" y="15" width="8" height="2.2" rx="1.1" fill="#7a2e4a"/><path d="M15 37v3.5M31 37v3.5" stroke="#ff8ab3" stroke-width="3.2" stroke-linecap="round"/></svg>',
@@ -102,6 +104,8 @@ export class ServiceOnboard {
   private count = 0;
   private tourAt = 0;
   private piggyPct = 0;
+  /** монеток копилки в полёте (pigTap) */
+  private coinsFlying = 0;
   private coins = 0;
   /** пока онборд открыт — лестница тишины кота не копится («Ты тут?» поверх онборда) */
   private keep = 0;
@@ -146,6 +150,7 @@ export class ServiceOnboard {
     this.count = 0;
     this.tourAt = 0;
     this.piggyPct = 0;
+    this.coinsFlying = 0;
     this.el.className = `onb onb-${svc}`;
     this.el.setAttribute('aria-label', svc === 'samokat' ? 'Самокат' : 'СберKids');
     this.h.root.classList.add('onb-on');
@@ -388,11 +393,15 @@ export class ServiceOnboard {
   /** финал СберKids: ребёнок кормит копилку — монетка от кота, +5 % (до 100 %), «дзынь» */
   private pigTap() {
     const to = this.panel.querySelector('.onb-pig') as HTMLElement | null;
-    if (this.piggyPct >= 100) {
+    // спам по копилке (MECH-12): в полёте не больше PIG_COINS_MAX монеток; копилка полна (с учётом летящих) — только «качнуть»
+    if (this.piggyPct + this.coinsFlying * 5 >= 100 || this.coinsFlying >= PIG_COINS_MAX) {
       this.wiggle(to);
       return;
     }
+    this.coinsFlying++;
     this.flyTo(COIN_SVG, to, 'onb-coin', () => {
+      this.coinsFlying = Math.max(0, this.coinsFlying - 1);
+      const was = this.piggyPct;
       this.piggyPct = Math.min(100, this.piggyPct + 5);
       const bar = this.panel.querySelector('.onb-bar i') as HTMLElement | null;
       if (bar) bar.style.width = `${this.piggyPct}%`;
@@ -401,7 +410,8 @@ export class ServiceOnboard {
       this.squash(to);
       this.sparkle(to, this.piggyPct >= 100 ? 12 : 5);
       this.h.sound(this.piggyPct >= 100 ? 'confetti' : 'shimmer');
-      if (this.piggyPct >= 100) {
+      // салют — один раз, на ту монетку, что заполнила копилку
+      if (this.piggyPct >= 100 && was < 100) {
         this.h.clip('celebrate');
         this.h.emote?.('excited', 2000);
       }
@@ -487,6 +497,7 @@ export class ServiceOnboard {
   private clearTimers() {
     this.timers.forEach((t) => clearTimeout(t));
     this.timers = [];
+    this.coinsFlying = 0; // таймеры «долетела» сняты — их монетки уже не долетят
   }
 
   // ───────────── анимации (дёшево: только transform/opacity через Web Animations, без blur; на слабых — меньше) ─────────────

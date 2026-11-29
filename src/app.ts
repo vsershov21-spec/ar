@@ -913,6 +913,7 @@ export class App {
     } catch {
       store = null;
     }
+    d.sceneQuiet = () => !!this.onb?.active;
     this.onb = new ServiceOnboard({
       root: this.ui.root,
       persona: () => ({ id: d.persona.id, name: d.persona.name }),
@@ -946,6 +947,8 @@ export class App {
     if (ext && !ext.interruptible) return void this.ui.toast('Подожди чуть-чуть — я сейчас', 1800);
     if (this.paint?.painting) this.paint.finishNow('онборд сервиса');
     this.hints?.stop();
+    // диалог/мини-игра кота кончаются, кот просыпается и кладёт предмет — рассказ онборда не перебивается (MECH-09)
+    this.director.enterScene(`onb:${svc}`);
     this.onb.open(svc);
   }
 

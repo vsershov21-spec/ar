@@ -3,7 +3,7 @@
  * и исполняет команды: реплики, звуки, эффекты, клипы, интерфейс, таймеры, окна ответа микрофона.
  * Кто сейчас кот — знает только PersonaContext: реплики, голос, idle, трюк, наклейки берутся оттуда.
  */
-import { feature } from './config/edition';
+import { EDITION, feature } from './config/edition';
 import * as THREE from 'three';
 import { Emitter } from './core/emitter';
 import { initialState, makeScenarioConfig, step, type Action, type Heard, type ScenarioConfig, type ScenarioEvent, type ScenarioState, type InteractionKind } from './scenario/machine';
@@ -110,6 +110,8 @@ const CARD_LOST_WAIT_MS = 8000;
  * spam, poke_combo, поглаживание и кнопки — без задержки.
  */
 const TAP_RE = /^(tap_cat|tap_screen)/;
+/** «касания», которые на самом деле события среды (карта, свет, звук) — не действие ребёнка */
+const SYSTEM_TOUCH_RE = /^(card_|low_light|loud|whisper|clap|stickers_all_gone|wake_up)/;
 const TAP_LINE_HOLD_MS = 900;
 const TAP_CLIP_HOLD_MS = 350;
 /** петли, которые держатся законно: сон, ходьба, покой, мурчание (его снимает stroke_end); остальные петли реакций — до конца реплики */
@@ -201,7 +203,7 @@ export class Director extends Emitter<DirectorEvents> {
   /** обучалка ждёт реплику meet_skills (палец и панель — вместе с «погладь меня…», а не раньше) */
   private coachPending = false;
   /** ?synth — разрешить синтез браузера для неозвученных реплик (по умолчанию: есть озвучка — без синтеза, только пузырь) */
-  private allowSynth = typeof location !== 'undefined' && new URLSearchParams(location.search).has('synth');
+  private allowSynth = typeof location !== 'undefined' && new URLSearchParams(location.search).has('synth') && EDITION === 'lab';
   /** идёт обработка тапа пальцем (не кнопки): реакции действует удержание TAP_*_HOLD_MS */
   private fingerTap = false;
   private fromButton = false;
@@ -266,7 +268,7 @@ export class Director extends Emitter<DirectorEvents> {
     if (def?.meshy?.loop) {
       this.character.play(clip, { loop: true });
       this.chainTimer = window.setTimeout(next, (ch.holdS ?? 4) * 1000);
-    } else this.character.play(clip, { onEnd: () => this.playChained(ch.then) });
+    } else this.character.play(clip, { onEnd: (cancelled) => void (!cancelled && this.playChained(ch.then)) });
   }
   private lastTapLineAt = -1e9;
   private lastTapClipAt = -1e9;
@@ -512,6 +514,29 @@ export class Director extends Emitter<DirectorEvents> {
    */
   touchGate: ((kind: string, ctx: { x?: number; y?: number }) => boolean) | null = null;
   /**
+   * Идёт сцена со своим рассказом (онборд сервиса, app.ts): касания кота — без реплик и без закрывающих экран эффектов
+   * (клип и звук остаются), чтобы не перебивать рассказ сцены (MECH-09). Ставит app.ts.
+   */
+  sceneQuiet: (() => boolean) | null = null;
+  /** идёт разбор касания ребёнка (interaction → dispatch → react) */
+  private childTouch = false;
+
+  /**
+   * Начинается сцена со своим рассказом (онборд сервиса): идущий диалог или мини-игра кончаются (вопрос кота не
+   * «договаривается» по таймерам поверх сцены), номер с предметом/скейтом снимается, дремлющий кот просыпается молча,
+   * недоговорённые реплики (кроме поддержки) — прочь (MECH-09).
+   */
+  enterScene(why: string) {
+    const had = this.state.dialog?.id;
+    this.dispatch({ type: 'context_change' });
+    clearTimeout(this.listenTimer);
+    this.d.stopListen?.();
+    if (this.actBusy()) this.stopAct();
+    this.childAct();
+    if (this.queue.drop((it) => it.priority < 3)) this.log(`сцена «${why}»: реплики сняты`);
+    if (had) this.log(`сцена «${why}»: диалог ${had} закончен`);
+  }
+  /**
    * Срез редакции (пилот, config/pilot.ts; ставит app.ts): true — интент съеден снаружи (команда вырезанного действия →
    * «Давай лучше …», смена кота раньше срока → «Чуть позже!»).
    */
@@ -533,7 +558,7 @@ export class Director extends Emitter<DirectorEvents> {
     if (kind === 'swipe' && ctx.from) this.lastSwipe = ctx.from;
     this.ctx = ctx;
     this.lastTouch = { kind, at: Date.now() };
-    if (!/^(card_|low_light|loud|whisper|clap|stickers_all_gone|wake_up)/.test(kind)) {
+    if (!SYSTEM_TOUCH_RE.test(kind)) {
       // кот дремлет: касание будит — «А? Я не спал!» вместо обычной реакции
       if (this.dozing && this.state.appeared && kind !== 'sleep') {
         this.lastUserAct = performance.now();
@@ -559,10 +584,12 @@ export class Director extends Emitter<DirectorEvents> {
       }
     }
     this.fingerTap = !this.fromButton && TAP_RE.test(kind);
+    this.childTouch = !this.fromButton && !SYSTEM_TOUCH_RE.test(kind);
     try {
       this.dispatch(kind === 'shake' ? { type: 'shake' } : { type: 'interaction', kind });
     } finally {
       this.fingerTap = false;
+      this.childTouch = false;
     }
   }
 
@@ -730,7 +757,12 @@ export class Director extends Emitter<DirectorEvents> {
     this.actTimers = [];
     (this.character as Character & { cancelAct?: () => void })?.cancelAct?.();
     this.resetFace();
-    if (this.d.stage.walking) this.d.stage.cancelWalk();
+    if (this.d.stage.walking) {
+      // cancelWalk снимает onArrive (а с ним и возврат в покой): клип ходьбы остался бы петлёй на месте, если следом
+      // шаблон тела не стартует (runAct вернул 0) — ставим покой сами; стартовавший шаблон его перекроет (MECH-11)
+      this.d.stage.cancelWalk();
+      if (/^(walk|run)/.test(this.character?.currentClip ?? '')) this.character.play('idle');
+    }
   }
 
   /**
@@ -1293,6 +1325,10 @@ export class Director extends Emitter<DirectorEvents> {
     if (this.paused && this.picker.event(event).priority < 3) return;
     // «Zzz» над спящим котом — петля (fx.json: loop): сама не кончается. Без остановки буквы летали над проснувшимся
     // котом до конца сессии, а живой эффект держал энергобюджет в «boost» (60 к/с) — QA-стенд, docs/qa/BUGS.md
+    // кот дремлет, а событие — не от ребёнка (карта пропала/нашлась, мало света, карта далеко): ребёнок и голос будят
+    // раньше (interaction, childAct), сюда доходят только события среды. Поза сна, «Zzz» и сонное лицо остаются —
+    // иначе кот стоял «спящим» с клипом peek_from_edge, а лестница тишины замирала (MECH-10)
+    if (this.dozing && event !== 'sleep' && event !== 'wake_up') return this.log(`дремлет: «${event}» без реакции`);
     if (event === 'sleep') {
       this.stopSleepFx();
       this.dozing = true;
@@ -1304,6 +1340,13 @@ export class Director extends Emitter<DirectorEvents> {
     }
     this.emotion(event);
     const tap = this.fingerTap;
+    // сцена со своим рассказом (онборд): касание видно, но слова и «заклейки» экрана не перебивают её (MECH-09)
+    const scene = !quiet && this.childTouch && !!this.sceneQuiet?.();
+    if (scene) {
+      const def = this.persona.reactions[event];
+      if (def) this.playVisual({ clip: def.clip, fx: def.fx && !COVER_FX.has(def.fx) ? [def.fx] : [], sound: def.sound, tap, ev: event });
+      return;
+    }
     if (quiet) {
       // знакомство / мини-игра: касание видно (клип, эффект, эмоция), но слова не перебивают шаг
       const def = this.persona.reactions[event];

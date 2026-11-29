@@ -22,6 +22,7 @@
     "voice:piper": "node scripts/voice/piper.mjs",
     "video-manifest": "node scripts/video-manifest.mjs",
     "voice:eleven": "node scripts/voice/eleven.mjs",
+    "voice:coverage": "node scripts/voice/coverage.mjs",
     "qa": "node scripts/qa/run.mjs",
     "e2e:pilot": "node scripts/qa/e2e/run.mjs",
     "e2e:mic": "node scripts/qa/e2e/mic.mjs",

@@ -225,7 +225,7 @@ export class VoicePlayer {
   /** ?piper — Piper-записи как запасной голос при озвучке ElevenLabs */
   private piperFlag = qflag('piper');
   /** ?synth — синтез браузера (speechSynthesis) при озвучке ElevenLabs */
-  private synthFlag = qflag('synth');
+  private synthFlag = qflag('synth') && EDITION === 'lab'; // mvp/pilot — синтеза нет даже с ?synth (облачный TTS, OPS-22)
   private synthUsed = false;
   private synthPicked = false;
   private legacy: Record<string, Record<string, LegacyEntry>> = {};

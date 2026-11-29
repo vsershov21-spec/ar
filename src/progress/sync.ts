@@ -49,6 +49,12 @@ const NAME_FIELD = /name|имя/i;
  * Значение ключа прогресса без имени ребёнка: из JSON-объекта (и вложенных объектов) убираются все поля, похожие
  * на имя. Не JSON — как есть. Так же чистит сервер (server/progress/store.mjs stripName) — двойная защита.
  */
+/**
+ * Ключ прогресса сам похож на имя («sber-ar-cat:childName», «…:name»): его значение (часто просто строка, не JSON)
+ * не уходит на сервер целиком (OPS-21). Префикс ключа (sber-ar-cat:) не проверяем — в нём имени нет.
+ */
+export const isNameKey = (k: string) => NAME_FIELD.test(k.replace(/^sber-ar-cat:/, '').replace(/^ar\./, ''));
+
 export function stripName(v: string): string {
   let o: unknown;
   try {
@@ -59,7 +65,9 @@ export function stripName(v: string): string {
   if (!o || typeof o !== 'object') return v;
   let changed = false;
   const walk = (x: unknown, depth: number): unknown => {
-    if (!x || typeof x !== 'object' || depth > 4) return x;
+    if (!x || typeof x !== 'object') return x;
+    // слишком глубоко (сюда так не пишут) — остаток не отправляем вовсе, а не «как есть» (OPS-21)
+    if (depth > 32) return (changed = true), null;
     if (Array.isArray(x)) return x.map((y) => walk(y, depth + 1));
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(x as Record<string, unknown>)) {
@@ -190,7 +198,7 @@ export class ProgressSync {
     const local = this.snapshot();
     const st = this.o.storage;
     for (const [k, sv] of Object.entries(doc.data ?? {})) {
-      if (!isProgressKey(k)) continue;
+      if (!isProgressKey(k) || isNameKey(k)) continue;
       const lv = local[k];
       const prev = meta?.s[k];
       const takeServer = lv === undefined ? fresh || prev !== sv : !fresh && lv === prev && lv !== sv;
@@ -407,7 +415,7 @@ export class ProgressSync {
     try {
       for (let i = 0; i < st.length; i++) {
         const k = st.key(i);
-        if (!k || !isProgressKey(k)) continue;
+        if (!k || !isProgressKey(k) || isNameKey(k)) continue;
         const v = st.getItem(k);
         if (v != null) out[k] = this.outbound(k, v);
       }

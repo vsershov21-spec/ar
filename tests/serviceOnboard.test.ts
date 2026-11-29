@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const sent: { name: string; props: Record<string, unknown> }[] = [];
 vi.mock('../src/analytics', () => ({ track: (name: string, props: Record<string, unknown> = {}) => void sent.push({ name, props }) }));
 
-import { ServiceOnboard, type OnbHost } from '../src/ui/serviceOnboard';
+import { ServiceOnboard, PIG_COINS_MAX, type OnbHost } from '../src/ui/serviceOnboard';
 import { KIDS_TOUR, KIDS_TOUR_FUN, SAMOKAT_TAP, ONB_EVENTS, ONB_LINES, ONB_MS, ONB_VOICE_EVENTS, ONB_VOICE_LINES, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_SHOW, SVC_ITEMS, isPlaceholderUrl, withMark } from '../src/config/onboards';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -274,5 +274,33 @@ describe('онборды: конфиг и аналитика без персон
     expect(withMark('https://example.org/app?x=1', 'onb', 'msk1')).toBe('https://example.org/app?x=1&utm_source=ar_cat&utm_content=onb&utm_campaign=msk1');
     expect(withMark('https://example.org/', 'onb', null)).toBe('https://example.org/?utm_source=ar_cat&utm_content=onb');
     expect(withMark('sberkids:open', 'onb', 'a')).toBe('sberkids:open?utm_source=ar_cat&utm_content=onb&utm_campaign=a');
+  });
+});
+
+describe('копилка: спам тапами (MECH-12)', () => {
+  beforeEach(() => {
+    sent.length = 0;
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it(`20 тапов подряд — в полёте не больше ${PIG_COINS_MAX} монеток; салют один раз, когда копилка полна`, () => {
+    vi.spyOn(window, 'open').mockImplementation(() => ({ opener: {} }) as Window);
+    const { h, root, clips } = host();
+    const o = new ServiceOnboard(h);
+    o.open('kids');
+    vi.advanceTimersByTime(ONB_MS.hello * 0.6 + PIGGY.coins * ONB_MS.coin + ONB_MS.fly + ONB_MS.toSheet + 100);
+    for (let k = 0; k < KIDS_TOUR.length; k++) tap(root, 'next');
+    expect(o.stage).toBe('go');
+    for (let i = 0; i < 20; i++) tap(root, 'pig');
+    expect(root.querySelectorAll('.onb-coin').length).toBeLessThanOrEqual(PIG_COINS_MAX);
+    // кормим до конца и дальше
+    for (let n = 0; n < 40; n++) {
+      tap(root, 'pig');
+      tap(root, 'pig');
+      vi.advanceTimersByTime(ONB_MS.fly + 10);
+    }
+    expect(o.piggy).toBe(100);
+    expect(clips.filter((c) => c === 'celebrate').length).toBe(1);
   });
 });

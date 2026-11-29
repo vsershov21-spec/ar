@@ -886,7 +886,7 @@ ${TOUR ? OB_TOUR : ''}
   }
   private showSheetTip(b: HTMLElement, it: CatalogItem) {
     const tip = this.catalogEl.querySelector('.cs-tip') as HTMLElement;
-    const how = 'say' in it.run ? 'кот услышит фразу, как будто ты её сказал' : 'ui' in it.run ? 'настройка' : this.tried.has(it.id) ? 'уже пробовал — можно ещё' : 'ещё не пробовал';
+    const how = 'say' in it.run ? 'кот услышит эту фразу' : 'ui' in it.run ? 'настройка' : this.tried.has(it.id) ? 'можно ещё' : 'новое';
     tip.textContent = `${it.label} — ${how}`;
     const r = b.getBoundingClientRect(), box = this.catalogEl.getBoundingClientRect();
     tip.style.left = `${Math.round(Math.min(Math.max(8, r.left - box.left + r.width / 2), box.width - 8))}px`;

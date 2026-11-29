@@ -115,6 +115,28 @@ describe('ProgressSync', () => {
     expect(JSON.parse(st.getItem(MEM)!).name).toBe('Петя');
   });
 
+  it('OPS-21: ключ, похожий на имя (строка, не JSON), и имя глубоко во вложенных объектах — не уходят', async () => {
+    const dev = newUuid();
+    const bodies: string[] = [];
+    const spy: typeof fetch = (url, init) => {
+      bodies.push(`${init?.method ?? 'GET'} ${String(url)} ${String(init?.body ?? '')}`);
+      return fetch(url, init);
+    };
+    let deep: Record<string, unknown> = { name: 'Маша' };
+    for (let i = 0; i < 12; i++) deep = { x: deep };
+    const st = new MemStorage({ [MEM]: JSON.stringify({ persona: 'kind', deep }), 'sber-ar-cat:childName': 'Маша', 'sber-ar-cat:stage': '{"a":1}' });
+    const s = mk(st, dev, { fetch: spy, beacon: (u, b) => (bodies.push(`BEACON ${u} ${b}`), true) });
+    await s.start();
+    await s.flush();
+    s.flushBeacon();
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const b of bodies) expect(b).not.toMatch(/Маша|childName|\\u04/i);
+    const doc = await server(dev);
+    expect(JSON.stringify(doc)).not.toMatch(/Маша|childName/);
+    expect(JSON.parse(doc.data['sber-ar-cat:stage'])).toEqual({ a: 1 });
+    expect(st.getItem('sber-ar-cat:childName')).toBe('Маша');
+  });
+
   it('сброс на сервере → при следующем старте локальная память очищается, id устройства остаётся', async () => {
     const dev = newUuid();
     const st = new MemStorage({ [MEM]: '{"met":true}', [DEVICE_KEY]: dev });
