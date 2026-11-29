@@ -500,6 +500,8 @@ export class Director extends Emitter<DirectorEvents> {
   gameChoices(): { game: string; mode: string; options: { id: string; label: string }[] } | null {
     const st = this.state;
     const mode = st.dialog?.listening;
+    const rc = mode === 'riddle' ? this.riddleChoices() : null;
+    if (rc && mode) return { game: 'riddle', mode, options: rc };
     if (!st.game || !isGameMode(mode)) return null;
     return { game: st.game.id, mode, options: this.gameItems(st.game.id).map((i) => ({ id: i.id, label: i.label })) };
   }
@@ -1055,7 +1057,7 @@ export class Director extends Emitter<DirectorEvents> {
         else d.ui.toast('Нажми кнопку «В СберKids» внизу', 4000);
         break;
       case 'adult_hint':
-        d.ui.toast(this.cfg.dialogs.adultHint ?? 'Позови взрослого.', 10_000);
+        d.ui.toast((a.key && this.cfg.dialogs.adultHints?.[a.key]) || this.cfg.dialogs.adultHint || 'Позови взрослого.', 10_000);
         break;
       case 'goodbye':
         // клип Meshy «ныряет в карту» (code:goodbye) — вместо бега
@@ -1111,6 +1113,8 @@ export class Director extends Emitter<DirectorEvents> {
       }
     }
     this.d.ui.show('mic', true);
+    // загадка без голоса — ответ чипами (MECH-07): время прочитать варианты и нажать
+    if (mode === 'riddle' && !this.voiceOk('riddle')) ms = Math.max(ms, RIDDLE_TAP_MS);
     if (voice) this.d.listen?.(ms, mode);
     this.log(`🎤 слушаю ${ms / 1000} с (${mode})`);
     clearTimeout(this.listenTimer);
@@ -1343,7 +1347,10 @@ export class Director extends Emitter<DirectorEvents> {
   speakEvent(event: string, o: { force?: boolean; visuals?: boolean; node?: string; scenario?: boolean; background?: boolean; valid?: () => boolean } = {}): boolean {
     this.emotion(event);
     const r = this.currentRiddle();
-    const pk = this.personas.line(event, { name: this.state.name, vars: r ? { answer: r.answer } : {}, force: o.force, prefer: this.prefer, strict: this.strictVoice, avoid: this.avoidInvite() });
+    const lo = { name: this.state.name, vars: (r ? { answer: r.answer } : {}) as Record<string, string>, force: o.force, prefer: this.prefer, avoid: this.avoidInvite() };
+    let pk = this.personas.line(event, { ...lo, strict: this.strictVoice });
+    // реплика сценария (шаг диалога: вопрос, ответ загадки, поддержка) без записи — не молчим: пузырём без голоса (MECH-05)
+    if (!pk && this.strictVoice && (o.scenario || o.node)) pk = this.personas.line(event, { ...lo, strict: false });
     if (!pk) {
       this.log(`реплика «${event}» не выбрана (${this.picker.coolingDown(event) ? 'cooldown' : 'нет озвученных'})`);
       return false;
@@ -1437,10 +1444,55 @@ export class Director extends Emitter<DirectorEvents> {
     return !!v.hasRecordings && !this.allowSynth;
   }
 
+  /**
+   * Загадка текущего шага (riddleSeq автомата). С живой озвучкой — только из тех, у которых записан вопрос (MECH-05):
+   * иначе вопрос не звучал, а микрофон ждал ответа. Выбор запоминается на шаг: манифест, догрузившийся посреди
+   * загадки, не подменяет её (ответ сверяется с той, что загадали).
+   */
+  private riddleAt: { persona: string; seq: number; r: Riddle } | null = null;
   private currentRiddle(): Riddle | null {
     const rs = this.persona.riddles;
-    if (!rs?.length || this.state.riddleSeq <= 0) return null;
-    return rs[(this.state.riddleSeq - 1) % rs.length];
+    const seq = this.state.riddleSeq;
+    if (!rs?.length || seq <= 0) return null;
+    const c = this.riddleAt;
+    if (c && c.persona === this.persona.id && c.seq === seq) return c.r;
+    const pool = this.riddlePool(rs);
+    const r = pool[(seq - 1) % pool.length];
+    this.riddleAt = { persona: this.persona.id, seq, r };
+    return r;
+  }
+  /** загадки, которые прозвучат голосом целиком (вопрос записан); нет таких или озвучки нет — все (вопрос — пузырём) */
+  private riddlePool(rs: Riddle[]): Riddle[] {
+    if (!this.strictVoice) return rs;
+    const vp = this.d.voice as VoicePlayer & { elRecorded?: (p: string, id: string | undefined, t: string, x?: string) => boolean };
+    if (!vp.elRecorded) return rs;
+    const p = this.persona.id;
+    const ok = rs.filter((r) => vp.elRecorded!(p, `${p}.riddle.${r.id}.q`, r.q, r.q));
+    return ok.length ? ok : rs;
+  }
+
+  /**
+   * Загадка без голоса (нет микрофона или распознавания, MECH-07): 3 варианта ответа чипами — правильный и два ответа
+   * других загадок этого кота (не совпадающие с ключами правильного). Порядок — постоянный на эту загадку.
+   */
+  private riddleOpts: { key: string; options: { id: string; label: string }[] } | null = null;
+  riddleChoices(): { id: string; label: string }[] | null {
+    if (this.state.dialog?.id !== 'riddle' || this.state.dialog.listening !== 'riddle' || this.voiceOk('riddle')) return null;
+    const r = this.currentRiddle();
+    if (!r) return null;
+    const key = `${this.persona.id}:${this.state.riddleSeq}:${r.id}`;
+    if (this.riddleOpts?.key === key) return this.riddleOpts.options;
+    const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+    const others = (this.persona.riddles ?? []).filter((o) => o.id !== r.id && !answerMatches(o.answer, r.keywords)).map((o) => o.answer);
+    const wrong: string[] = [];
+    let i = Math.abs([...r.id].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 7));
+    while (wrong.length < 2 && others.length) wrong.push(others.splice(i++ % others.length, 1)[0]);
+    const all = [r.answer, ...wrong];
+    const at = i % all.length; // правильный — не всегда первым
+    [all[0], all[at]] = [all[at], all[0]];
+    const options = all.map((a) => ({ id: normalize(a).replace(/\s+/g, '_'), label: cap(a) }));
+    this.riddleOpts = { key, options };
+    return options;
   }
 
   private sayRiddle(part: 'q' | 'hint', node?: string) {
@@ -1449,10 +1501,8 @@ export class Director extends Emitter<DirectorEvents> {
     const p = this.persona;
     const text = part === 'q' ? r.q : r.hint;
     const vp = this.d.voice as VoicePlayer & { elRecorded?: (p: string, id: string | undefined, t: string, x?: string) => boolean };
-    if (this.strictVoice && vp.elRecorded && !vp.elRecorded(p.id, `${p.id}.riddle.${r.id}.${part}`, text, text)) {
-      this.log(`загадка ${p.id}.riddle.${r.id}.${part} не озвучена — пропуск`);
-      return;
-    }
+    // не озвучена — не пропускаем (иначе микрофон ждёт ответа на вопрос, которого не было): пузырём без голоса (perform)
+    if (this.strictVoice && vp.elRecorded && !vp.elRecorded(p.id, `${p.id}.riddle.${r.id}.${part}`, text, text)) this.log(`загадка ${p.id}.riddle.${r.id}.${part} не озвучена — пузырём`);
     const pk: PickedLine = {
       persona: p.id, event: `riddle_${part}`, text, face: part === 'q' ? 'think' : 'caring',
       line: { id: `${p.id}.riddle.${r.id}.${part}`, text, emotion: 'neutral', face: 'neutral' },
@@ -1501,11 +1551,15 @@ export class Director extends Emitter<DirectorEvents> {
       lineId = `${pk.line.id}@${riddleId}`;
       template = pk.text;
     }
-    // записи нет, а озвучка на сайте есть — реплика не звучит и не показывается (ни робот-голоса, ни немого пузыря)
-    if (vp.elRecorded && vp.hasRecordings && !this.allowSynth && !vp.elRecorded(p.id, lineId, template, pk.text)) {
+    // записи нет, а озвучка на сайте есть: реакции и болтовня (приоритет < 2) не звучат и не показываются (ни робот-голоса,
+    // ни немого пузыря); реплика сценария (приоритет ≥ 2, шаг диалога) — пузырём без голоса на длину реплики (MECH-05:
+    // иначе вопрос загадки «пропадал», а микрофон 8 с ждал ответа). VoicePlayer.speak без записи и без синтеза — пузырь.
+    const textOnly = !!vp.elRecorded && !!vp.hasRecordings && !this.allowSynth && !vp.elRecorded(p.id, lineId, template, pk.text);
+    if (textOnly && pk.priority < 2 && free) {
       this.log(`🔇 нет записи ${lineId} — пропуск`);
       return;
     }
+    if (textOnly) this.log(`🔇 нет записи ${lineId} — пузырём`);
     const v = p.voice;
     const req: SpeakRequest & { lineId: string; piperVoice: string; pitchSemitones: number; emotion: string } = {
       persona: p.id, template, text: pk.text, pitch: semis(v.pitchSemitones), rate: v.rate,
@@ -1981,6 +2035,9 @@ export class Director extends Emitter<DirectorEvents> {
 
   static readonly kidsUrl = ASSETS.sberKidsUrl;
 }
+
+/** загадка без микрофона: окно ответа чипами не короче, мс */
+export const RIDDLE_TAP_MS = 15_000;
 
 /** «просыпайся» вскоре после пробуждения (кот уже проснулся от голоса/касания) — без второго ответа, мс */
 const WOKE_HOLD_MS = 5000;

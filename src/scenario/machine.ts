@@ -126,7 +126,8 @@ export type Action =
   | { type: 'hold_pose' }
   | { type: 'resume_pose' }
   | { type: 'open_sberkids' }
-  | { type: 'adult_hint' }
+  /** подсказка «позови взрослого» на экране; key — своя для случая (dialogs.json adultHints: hurt, lost) */
+  | { type: 'adult_hint'; key?: string }
   | { type: 'goodbye' }
   | { type: 'pause'; on: boolean }
   /** мини-игра: кот показывает вариант (эмоцию лицом и клипом, движение — клипом реакции события) — когда договорит */
@@ -376,7 +377,7 @@ function doAction(s: ScenarioState, action: string, arg: string | undefined, hea
       return { ...s, paused: true };
     }
     case 'adult_hint':
-      a.push({ type: 'adult_hint' });
+      a.push(arg ? { type: 'adult_hint', key: arg } : { type: 'adult_hint' });
       return s;
     case 'echo':
       if (heardText) a.push({ type: 'echo', text: heardText });

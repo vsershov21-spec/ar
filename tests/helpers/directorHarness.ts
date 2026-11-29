@@ -43,6 +43,7 @@ export function makeVoicedCheck(voiced: Map<string, { t: string; kind: string }>
       return byText.has(`${persona}:${norm(template)}`);
     }
     if (!lineId) return false;
+    if (m[1] === 'name') return false; // имя записью не звучит: файл имени — запрос с именем в пути (OPS-03, VoicePlayer.loadEl)
     const i = template.indexOf(m[0]);
     const pre = template.slice(0, i), post = template.slice(i + m[0].length);
     const val = text.slice(pre.length, text.length - post.length).trim();

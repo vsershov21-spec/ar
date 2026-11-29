@@ -412,6 +412,16 @@
       "fx": "warm_lights",
       "face": "caring"
     },
+    "hurt": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
+    "lost": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
     "bored": {},
     "riddle": {
       "clip": "think"
@@ -2328,6 +2338,46 @@
       {
         "id": "glitter.scared.03",
         "text": "Я рядом. Позови маму, папу или того, кому доверяешь.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "hurt": [
+      {
+        "id": "glitter.hurt.01",
+        "text": "Ой... Я рядом. Расскажи маме, папе или учителю, что случилось.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "glitter.hurt.02",
+        "text": "Так быть не должно. Скажи взрослому, которому доверяешь: маме, папе или учителю.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "glitter.hurt.03",
+        "text": "Я с тобой, честно-честно. Позови маму, папу или учителя и расскажи им.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "lost": [
+      {
+        "id": "glitter.lost.01",
+        "text": "Я с тобой! Позвони маме или папе — они подскажут, что делать.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "glitter.lost.02",
+        "text": "Тихонько: вдох... выдох. А теперь позвони родителям или скажи взрослому рядом.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "glitter.lost.03",
+        "text": "Я рядом. Попроси помочь взрослого, который рядом, или позвони маме с папой.",
         "emotion": "caring",
         "face": "caring"
       }

@@ -404,6 +404,16 @@
       "fx": "warm_lights",
       "face": "caring"
     },
+    "hurt": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
+    "lost": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
     "bored": {},
     "riddle": {
       "clip": "think"
@@ -2264,6 +2274,46 @@
       {
         "id": "kind.scared.03",
         "text": "Я рядом и никуда не ухожу. Позови маму, папу или другого взрослого.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "hurt": [
+      {
+        "id": "kind.hurt.01",
+        "text": "Мне так жаль. Расскажи маме, папе или учителю — взрослые помогут.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "kind.hurt.02",
+        "text": "Я с тобой. Позови взрослого, которому доверяешь, и расскажи, что случилось.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "kind.hurt.03",
+        "text": "Это важно. Скажи маме, папе или учителю — пусть они помогут.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "lost": [
+      {
+        "id": "kind.lost.01",
+        "text": "Я с тобой. Позвони маме или папе — они подскажут, что делать.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "kind.lost.02",
+        "text": "Давай вместе подышим. А теперь позвони маме или папе или скажи взрослому рядом.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "kind.lost.03",
+        "text": "Я рядом. Если рядом есть взрослый — попроси его помочь. Или позвони родителям.",
         "emotion": "caring",
         "face": "caring"
       }

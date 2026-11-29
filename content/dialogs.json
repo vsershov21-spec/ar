@@ -3,9 +3,15 @@
   "version": 1,
   "answerWindowMs": 5000,
   "adultHint": "Позови взрослого — маму, папу или того, кому доверяешь. Расскажи, что случилось.",
+  "adultHints": {
+    "hurt": "Расскажи маме, папе или учителю, что случилось. Взрослые помогут.",
+    "lost": "Позвони маме или папе. Если рядом есть взрослый — продавец, охранник, учитель, — попроси помочь."
+  },
   "triggers": {
     "sad": "support:sad",
     "scared": "support:scared",
+    "hurt": "support:hurt",
+    "lost": "support:lost",
     "money": "brother:money",
     "sberkids": "brother:kids",
     "brother_ask": "brother:about",
@@ -16,7 +22,7 @@
     "rps": "rps",
     "simon": "simon"
   },
-  "interrupts": ["sad", "scared"],
+  "interrupts": ["sad", "scared", "hurt", "lost"],
   "dialogs": {
     "intro": {
       "title": "Первое знакомство",
@@ -151,11 +157,13 @@
     },
     "support": {
       "title": "Грустно / страшно",
-      "trigger": "Интенты sad, scared — прерывают любой диалог. Кот поддерживает, ничего не спрашивает, предлагает взрослого; 10 с без игры.",
+      "trigger": "Интенты sad, scared, hurt (больно, бьют, обижают, дразнят), lost (потерялся, один дома) — прерывают любой диалог. Кот поддерживает, ничего не спрашивает и не обещает, советует рассказать или позвонить взрослому (мама, папа, учитель); 10 с без игры, на экране подсказка.",
       "start": "sad",
       "nodes": {
         "sad": { "do": ["pause_play:10000", "adult_hint"], "say": "sad", "next": "@end" },
-        "scared": { "do": ["pause_play:10000", "adult_hint"], "say": "scared", "next": "@end" }
+        "scared": { "do": ["pause_play:10000", "adult_hint"], "say": "scared", "next": "@end" },
+        "hurt": { "do": ["pause_play:10000", "adult_hint:hurt"], "say": "hurt", "next": "@end" },
+        "lost": { "do": ["pause_play:10000", "adult_hint:lost"], "say": "lost", "next": "@end" }
       }
     }
   },

@@ -157,6 +157,9 @@ export class Suggester {
   private chips(s: SuggestSnapshot): Chip[] {
     const dlg = s.dialog;
     // мини-игра с вариантами: варианты ответа (нажатие — как будто сказали)
+    // загадка без голоса (нет микрофона/распознавания, MECH-07): 3 варианта ответа + «Сдаюсь» — отгадывается нажатием
+    if (s.game?.id === 'riddle' && s.game.options.length)
+      return [...s.game.options.slice(0, 3).map((o) => say(`riddle:${o.id}`, o.label, 'quest', o.label)), say('giveup', 'Сдаюсь', 'flag', 'сдаюсь')];
     if (s.game?.options.length)
       return s.game.options.slice(0, MAX_GAME_CHOICES).map((o) => say(`game:${s.game!.id}:${o.id}`, o.label, o.id, o.label));
     // загадка / повторялка / вопрос кота: ответы на него

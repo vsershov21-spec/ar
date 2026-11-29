@@ -443,6 +443,16 @@
       "fx": "warm_lights",
       "face": "caring"
     },
+    "hurt": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
+    "lost": {
+      "clip": "comfort",
+      "fx": "warm_lights",
+      "face": "caring"
+    },
     "bored": {},
     "riddle": {
       "clip": "think"
@@ -2393,6 +2403,46 @@
       {
         "id": "hooligan.scared.03",
         "text": "Я никуда не ухожу. Позови маму, папу или другого взрослого.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "hurt": [
+      {
+        "id": "hooligan.hurt.01",
+        "text": "Ох, это неприятно. Скажи об этом маме, папе или учителю — взрослый поможет.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "hooligan.hurt.02",
+        "text": "Это серьёзно. Расскажи взрослому, которому доверяешь: маме, папе или учителю.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "hooligan.hurt.03",
+        "text": "Я рядом. И обязательно расскажи маме, папе или учителю, что случилось.",
+        "emotion": "caring",
+        "face": "caring"
+      }
+    ],
+    "lost": [
+      {
+        "id": "hooligan.lost.01",
+        "text": "Спокойно, я с тобой. Позвони маме или папе — они подскажут, что делать.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "hooligan.lost.02",
+        "text": "Давай так: позвони маме или папе. А если рядом есть взрослый — скажи ему.",
+        "emotion": "caring",
+        "face": "caring"
+      },
+      {
+        "id": "hooligan.lost.03",
+        "text": "Я тут. Позвони родителям. А рядом есть взрослый — попроси его помочь.",
         "emotion": "caring",
         "face": "caring"
       }

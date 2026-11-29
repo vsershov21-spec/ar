@@ -5,8 +5,9 @@
  *     Web Audio → категория voice; рот — по готовым русским cues (фонемы espeak-ng + выравнивание),
  *     либо `?lips=amp` — по огибающей самого звука (стратегия «амплитуда»).
  *     Манифест характера грузится лениво — при первой реплике этого характера (или usePersona()).
- *  2) Реплика с {name}: «префикс» + имя (отдельный файл из словаря names.ru.txt) + «суффикс» склеиваются
- *     в один буфер. Имени нет в словаре → синтез всей фразы.
+ *  2) Реплика со слотом {answer}: «префикс» + ответ загадки (отдельный файл) + «суффикс» склеиваются в один буфер.
+ *     Слот {name} записью не звучит никогда: файл имени — запрос с именем ребёнка в пути (OPS-03). Кот берёт вариант
+ *     без имени, имя — только в пузыре; без живой озвучки (lab, ?synth) — синтез всей фразы в телефоне.
  *  3) Нет записи → speechSynthesis ru-RU с pitch/rate персоны, рот — по буквам. Только фоллбэк.
  *
  * В проде на сайте полная озвучка ElevenLabs (voice/el/manifest.json) — тогда Piper-индекс и манифесты характеров
@@ -39,6 +40,7 @@ import { cuesFromText, estimateSpeechSec, type MouthCue } from '../lipsync/visem
 import { cuesFromAmplitude } from '../lipsync/ru';
 import { frames } from '../audio/dsp';
 import { track } from '../analytics';
+import { EDITION } from '../config/edition';
 
 /** Один файл озвучки в манифесте характера */
 export interface ClipEntry {
@@ -120,6 +122,8 @@ interface Prepared { buf: AudioBuffer; cues: MouthCue[]; offset: number }
 type ElEntry = ClipEntry & { kind?: 'line' | 'part' | 'slot'; line?: string; part?: 'a' | 'b'; slot?: string; v?: string };
 type ElHit = { kind: 'line'; e: ElEntry } | { kind: 'parts'; a?: ElEntry; b?: ElEntry; v: ElEntry };
 const SLOT_RE = /\{(name|answer)\}/;
+/** слот имени ребёнка: его записи с сервера не запрашиваются никогда (OPS-03) */
+const NAME_SLOT = 'name';
 
 /** кэш декодированных реплик: объём (декодируется в частоту контекста: 3 с ≈ 0,58 МБ) и число записей; на iPhone память
  *  нужна и коту (текстуры, движения) — 8 МБ, а не 12 */
@@ -173,6 +177,10 @@ export interface VoiceTiming {
   warm: boolean;
   source: string;
 }
+/** повторы загрузки манифеста ElevenLabs после сбоя, мс (MECH-06) */
+export const EL_RETRY_MS = [2000, 5000, 15_000];
+/** после быстрых повторов — ещё попытка при реплике, не чаще, мс */
+export const EL_LATE_RETRY_MS = 60_000;
 /** одновременно декодируемых предзагрузок */
 const PRELOAD_PARALLEL = 1;
 const qflag = (k: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).has(k);
@@ -252,10 +260,15 @@ export class VoicePlayer {
     return this.audio.ctx;
   }
 
-  /** синтез браузера разрешён: озвучки ElevenLabs нет (локально) или ?synth */
+  /**
+   * Синтез браузера разрешён: ?synth, или озвучки ElevenLabs нет и её не ждём (lab, локально). В mvp и пилоте синтеза нет
+   * никогда (решение продакта «без робота»): манифест не пришёл — реплики пузырём, пока повтор не догрузит его (MECH-06).
+   */
   get synthAllowed(): boolean {
-    return typeof speechSynthesis !== 'undefined' && (!this.hasRecordings || this.synthFlag);
+    return typeof speechSynthesis !== 'undefined' && (this.synthFlag || (!this.hasRecordings && !this.expectRecordings));
   }
+  /** живая озвучка на сайте обязана быть (mvp, pilot): без манифеста — не синтез, а пузырь и повтор загрузки */
+  expectRecordings = EDITION !== 'lab';
 
   /** голоса синтеза — лениво, при первом синтезе (не в конструкторе: getVoices на iOS будит движок синтеза) */
   private pickSynthVoice() {
@@ -280,6 +293,10 @@ export class VoicePlayer {
       const byText = new Map<string, string>(), slots = new Map<string, Map<string, ElEntry>>();
       for (const [id, e] of Object.entries(el)) {
         const persona = id.split('.')[0];
+        // имя ребёнка — никогда не запросом к серверу (OPS-03): путь «….slot.name.<Имя>….mp3» вместе с cookie устройства и IP
+        // давал бы серверу связку «имя ↔ устройство». Значения слота name не берём вовсе: кот говорит вариант без имени,
+        // имя — только в пузыре (Director.bubbleName); синтез с именем (lab, ?synth) остаётся в телефоне
+        if (e.kind === 'slot' && e.slot === NAME_SLOT) continue;
         if (e.kind === 'slot' && e.slot && e.v) {
           const k = `${persona}:${e.slot}`;
           if (!slots.has(k)) slots.set(k, new Map());
@@ -308,8 +325,44 @@ export class VoicePlayer {
     this.elRefresh = this.loadEl();
   }
 
+  /**
+   * Повтор загрузки манифеста ElevenLabs (MECH-06): один сбой сети на старте (метро, слабый LTE) не должен оставлять
+   * кота без голоса на всю сессию. Повторы через EL_RETRY_MS, дальше — не чаще раза в EL_LATE_RETRY_MS при очередной
+   * реплике (elRetryLater). Неудача — в аналитику (voice_issue reason=el_manifest, без текста).
+   */
+  private elTries = 0;
+  private elRetryTimer = 0;
+  private elLastTry = -1e9;
+  private elLoading: Promise<boolean> | null = null;
+  private loadElRetrying(): Promise<boolean> {
+    if (this.elLoading) return this.elLoading;
+    this.elLastTry = performance.now();
+    this.elLoading = this.loadEl().then((ok) => {
+      this.elLoading = null;
+      if (ok) {
+        clearTimeout(this.elRetryTimer);
+        this.elRetryTimer = 0;
+        if (this.elTries > 0) this.onRecordings?.();
+        return true;
+      }
+      if (this.elTries === 0 && this.expectRecordings) track('voice_issue', { reason: 'el_manifest' });
+      const ms = EL_RETRY_MS[this.elTries++];
+      if (ms !== undefined && this.expectRecordings) this.elRetryTimer = setTimeout(() => ((this.elRetryTimer = 0), void this.loadElRetrying()), ms) as unknown as number;
+      return false;
+    });
+    return this.elLoading;
+  }
+  /** манифест так и не пришёл (все быстрые повторы кончились): ещё попытка, не чаще раза в EL_LATE_RETRY_MS */
+  private elRetryLater() {
+    if (this.hasRecordings || !this.expectRecordings || this.elRetryTimer || this.elLoading) return;
+    if (performance.now() - this.elLastTry < EL_LATE_RETRY_MS) return;
+    void this.loadElRetrying();
+  }
+  /** манифест догрузился повтором (режиссёр может перепрогреть реплики) */
+  onRecordings: (() => void) | null = null;
+
   async load(legacyUrl?: string) {
-    await this.loadEl(); // нет — только Piper
+    await this.loadElRetrying(); // нет — только Piper (а в mvp/pilot — повтор в фоне)
     // озвучка ElevenLabs есть — Piper не нужен (не качаем ни индекс, ни манифесты, ни mp3); ?piper — для отладки
     if (this.hasRecordings && !this.piperFlag) return;
     try {
@@ -394,6 +447,7 @@ export class VoicePlayer {
     const f = this.lookup(persona, template, lineId);
     if (!f) return false;
     if (f.kind !== 'parts') return true;
+    if (f.slot === NAME_SLOT) return false; // имя записью не звучит (OPS-03)
     const val = extractName(template, text, f.slot);
     const m = this.loaded.get(persona);
     const dict = m?.slots?.[f.slot] ?? (f.slot === 'name' ? m?.names : undefined) ?? {};
@@ -837,6 +891,7 @@ export class VoicePlayer {
       return buf ? { buf, cues: this.cuesFor(buf, f.e), offset: this.lipStrategy === 'amp' ? 0 : this.onsetShift(buf, f.e) } : null;
     }
     if (f.kind === 'parts') {
+      if (f.slot === NAME_SLOT) return null; // файл имени — запрос с именем в пути (OPS-03): фраза целиком синтезом или пузырём
       const val = extractName(req.template, req.text, f.slot);
       const m = this.loaded.get(req.persona);
       const dict = m?.slots?.[f.slot] ?? (f.slot === 'name' ? m?.names : undefined) ?? {};
@@ -999,6 +1054,7 @@ export class VoicePlayer {
    */
   async speak(req: SpeakRequest, hooks: { onStart?: () => void } = {}): Promise<void> {
     this.cancel();
+    this.elRetryLater();
     const gen = this.gen;
     const t0 = performance.now();
     let started = false;
@@ -1073,9 +1129,10 @@ export class VoicePlayer {
     }
     if (recorded) return await this.silentFallback(req, gen, start, timing, this.pendingReason(req, true));
     if (!this.synthAllowed) {
-      // записи нет, синтез на сайте с живой озвучкой не используем — молчим
-      this.last = { id: req.lineId, source: 'none', text: req.text };
-      return;
+      // записи нет, синтез на сайте с живой озвучкой не используем — пузырь без голоса на длину реплики (какие реплики
+      // вообще доходят сюда без записи, решает режиссёр: в строгом режиме — только шаги сценария, MECH-05)
+      start();
+      return await this.silentLine(req, gen, 'text');
     }
     this.last = { id: req.lineId, source: 'synth', text: req.text };
     return await this.synth(req, gen, start);

@@ -63,6 +63,8 @@ export interface DialogsFile {
   answerWindowMs: number;
   /** текст-подсказка «позови взрослого» (показывается на экране при sad/scared) */
   adultHint?: string;
+  /** своя подсказка для случая (adult_hint:hurt, adult_hint:lost); нет — adultHint */
+  adultHints?: Record<string, string>;
   /** интент → «диалог[:узел]» */
   triggers: Record<string, string>;
   /** интенты, которые прерывают любой диалог (безопасность) */
