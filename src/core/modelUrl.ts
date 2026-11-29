@@ -8,6 +8,7 @@
  * параллельно с контентом и звуками; загрузчик персонажа забирает уже идущий запрос, а не начинает новый.
  */
 import { asset } from './util';
+import { fetchBytes, withTimeout } from './net';
 
 declare const __MODEL_OPT__: Record<string, string> | undefined;
 /** пакеты движений (src/character/animPacks.ts): исходная библиотека → пакет «остальное»; стартовый — в __MODEL_OPT__ */
@@ -33,11 +34,16 @@ export function animRestUrl(p: string): string | null {
 
 const pending = new Map<string, Promise<ArrayBuffer>>();
 
+/** ранний запрос заставки ждём не дольше (у него нет сторожа «байты не идут») — дальше свой запрос с повторами */
+const EARLY_MAX_MS = 30_000;
+
 function get(url: string, priority: 'high' | 'low' | 'auto' = 'auto'): Promise<ArrayBuffer> {
+  // ARCH-02/AR-02: «байты не идут» 15 с — обрыв; обрыв, таймаут и 5xx — ещё 2 попытки (через 1 и 3 с); 404 — сразу
+  const plain = () =>
+    fetchBytes(asset(url), { priority, onRetry: (n, e) => console.warn(`[model] ${url}: повтор ${n} (${e.why})`) });
   // запрос, начатый ещё заставкой (index.html, до бандла — src/quick/splash.ts earlyModelScript): тот же, не второй
-  const plain = () => fetch(asset(url), { priority } as RequestInit).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url}: ${r.status}`))));
   const early = takeEarly(asset(url));
-  return early ? early.catch(plain) : plain();
+  return early ? withTimeout(early, EARLY_MAX_MS, 'early_timeout').catch(plain) : plain();
 }
 
 /** ранние запросы заставки: window.__arEarly[адрес] — промис байтов; забираем один раз */

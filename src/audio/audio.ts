@@ -15,6 +15,7 @@
  */
 import { Howl, Howler } from 'howler';
 import { asset } from '../core/util';
+import { fetchJson } from '../core/net';
 import { earlyAudioContext, shareAudioContext } from '../quick/early';
 
 export type Category = 'sfx' | 'voice' | 'ambience';
@@ -82,9 +83,19 @@ export class Audio {
       );
   }
 
-  async load(url: string) {
-    const r = await fetch(asset(url));
-    const j = (await r.json()) as { src: string[]; sprite: Record<string, [number, number]> };
+  /**
+   * Звуки эффектов (спрайт). Не бросает (ARCH-07): нет sfx.json (404, HTML вместо JSON, обрыв, 8 с без ответа) —
+   * играем без эффектов (has(id) = false); mp3 спрайта не пришёл за 20 с — не ждём его (догрузится — зазвучит).
+   */
+  async load(url: string): Promise<boolean> {
+    let j: { src: string[]; sprite: Record<string, [number, number]> };
+    try {
+      j = await fetchJson(asset(url), {}, 8000);
+      if (!j || !Array.isArray(j.src) || !j.sprite || typeof j.sprite !== 'object') throw new Error('bad sfx manifest');
+    } catch (e) {
+      console.warn('[audio] звуки эффектов не загрузились — играем без них', e);
+      return false;
+    }
     this.sprite = j.sprite;
     for (const key of Object.keys(j.sprite)) {
       const base = key.replace(/_\d+$/, '');
@@ -95,18 +106,32 @@ export class Audio {
       }
     }
     const dir = url.replace(/[^/]+$/, '');
-    await new Promise<void>((resolve) => {
-      this.howl = new Howl({
-        src: j.src.map((s) => asset(dir + s)),
-        sprite: j.sprite,
-        preload: true,
-        html5: false,
-        onload: () => resolve(),
-        onloaderror: (_id, e) => {
-          console.warn('[audio] load error', e);
-          resolve();
-        },
-      });
+    return new Promise<boolean>((resolve) => {
+      const t = setTimeout(() => {
+        console.warn('[audio] спрайт звуков грузится дольше 20 с — дальше без ожидания');
+        resolve(false);
+      }, 20_000);
+      try {
+        this.howl = new Howl({
+          src: j.src.map((s) => asset(dir + s)),
+          sprite: j.sprite,
+          preload: true,
+          html5: false,
+          onload: () => {
+            clearTimeout(t);
+            resolve(true);
+          },
+          onloaderror: (_id, e) => {
+            console.warn('[audio] load error', e);
+            clearTimeout(t);
+            resolve(false);
+          },
+        });
+      } catch (e) {
+        console.warn('[audio] Howl', e);
+        clearTimeout(t);
+        resolve(false);
+      }
     });
   }
 

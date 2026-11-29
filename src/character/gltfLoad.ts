@@ -28,8 +28,21 @@ export function makeGltfLoader(): GLTFLoader {
   // KTX2 выбирает формат сжатия видеокарты (ASTC/ETC2/BC/PVRTC) — нужен рендерер (App регистрирует его сразу)
   if (renderer) {
     if (!ktx2) {
-      ktx2 = new KTX2Loader().setWorkerLimit(2);
-      ktx2.detectSupport(renderer);
+      const k = new KTX2Loader().setWorkerLimit(2);
+      k.detectSupport(renderer);
+      ktx2 = k;
+      // AR-05: KTX2Loader кэширует промис транскодера навсегда — один обрыв при загрузке basis_transcoder.js/.wasm, и
+      // не грузится ни этот кот, ни следующие. Отказ → выбрасываем загрузчик: следующий makeGltfLoader (повтор
+      // загрузки кота, app.ts setCharacterMode) создаст новый и скачает транскодер заново
+      k.init().catch((e: unknown) => {
+        console.warn('[gltf] транскодер KTX2 не загрузился — следующий загрузчик скачает его заново', e);
+        if (ktx2 === k) ktx2 = null;
+        try {
+          k.dispose();
+        } catch {
+          /* ignore */
+        }
+      });
     }
     loader.setKTX2Loader(ktx2);
   }
@@ -41,6 +54,10 @@ export function makeGltfLoader(): GLTFLoader {
  * очередь только когда модель уже скачана и начался разбор текстур (лишние 0,2–1,4 с до кота на 4G).
  */
 export function warmTranscoder() {
-  makeGltfLoader(); // создаёт общий KTX2Loader (нужен рендерер — App регистрирует его в конструкторе)
-  void ktx2?.init().catch(() => undefined);
+  makeGltfLoader(); // создаёт общий KTX2Loader и сразу качает транскодер (нужен рендерер — App регистрирует его в конструкторе)
+}
+
+/** для тестов: общий KTX2Loader сейчас (null — ещё не создан или выброшен после сбоя транскодера) */
+export function currentKtx2(): KTX2Loader | null {
+  return ktx2;
 }
