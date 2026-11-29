@@ -109,3 +109,12 @@ curl -s -H 'Authorization: Bearer t' 'localhost:8787/api/progress/stats'
 
 В браузере: `window.__analytics` (есть, только если аналитика включена), события — во вкладке Network
 (`event`, тип beacon).
+
+## Ранние события заставки и ошибки на сервере (OPS-08, 30.11)
+
+- Заставка быстрого входа (`src/quick/splash.ts`, редакции с аналитикой) шлёт `splash_shown`, `cta_tap`, `boot_fail`,
+  `boot_retry` сама — `sendBeacon` ещё до загрузки бандла (id устройства создаётся под тем же ключом
+  `<префикс>ar.device`, что у `device.ts`; `?noanalytics` — не шлёт). Бандл эти события второй раз не отправляет.
+  Так в воронке видны дети, ушедшие на медленной сети до загрузки.
+- Сервер принимает и события ошибок `app_error`, `gl_lost`, `boot_fail`, `boot_retry`, `model_fail` (свойства — как
+  у клиента `ERROR_EVENTS`/`PROPS`) и sha сборки из поля `b` тела (7–12 hex) — хранится в `props.b`.

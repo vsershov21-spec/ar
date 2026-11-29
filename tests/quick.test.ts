@@ -302,6 +302,37 @@ describe('быстрый вход: диалог «Условия и конфид
   });
 });
 
+describe('OPS-08: ранние события заставки — sendBeacon до бандла', () => {
+  it('splash_shown уходит сам, id устройства создаётся под ключом редакции; бандл не шлёт его второй раз', () => {
+    const html = quickSplash({ consent: 'notice', policyUrl: PRIVACY_POLICY_URL, beaconKey: 'pilot:ar.device' });
+    expect(html).toContain('window.__quickBeacon={"k":"pilot:ar.device","e":"pilot"}');
+    expect(quickSplash({ consent: 'notice', policyUrl: PRIVACY_POLICY_URL })).not.toContain('window.__quickBeacon=');
+    const dom = new JSDOM(`<!doctype html><head><meta name="ar-build" content="abc1234 pilot"></head><body>${html}</body>`, { runScripts: 'outside-only', url: 'https://ar.vershov.com/mvp/?src=bank7' });
+    const w = dom.window as any;
+    const beacons: Record<string, unknown>[] = [];
+    w.navigator.sendBeacon = (u: string, b: Blob) => (beacons.push({ u, b }), true);
+    let raf: (() => void) | null = null;
+    w.requestAnimationFrame = (f: () => void) => ((raf = f), 0);
+    w.__quickBeacon = { k: 'pilot:ar.device', e: 'pilot' };
+    w.eval(QUICK_SCRIPT);
+    raf!();
+    raf!();
+    expect(beacons).toHaveLength(1);
+    expect(beacons[0].u).toBe('/api/progress/event');
+    const id = w.localStorage.getItem('pilot:ar.device');
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const q = w.__quick;
+    expect(q.ev[0][0]).toBe('splash_shown');
+    expect(q.ev[0][2]).toBe(true);
+    // бандл: событие заставки, уже отправленное, второй раз не уходит
+    const sent: string[] = [];
+    const a = new Analytics({ device: id, edition: 'pilot', send: (_u, b) => (sent.push(JSON.parse(b).name), true) });
+    for (const [n, p, done] of q.ev.splice(0)) (done ? a.markSent(n) : a.track(n, p, ONCE.has(n)));
+    a.track('splash_shown', {}, true);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('аналитика: метка источника ?src=', () => {
   const mem = () => {
     const m = new Map<string, string>();

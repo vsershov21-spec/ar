@@ -55,7 +55,10 @@ function quickSplashPlugin() {
         if (early) html = /<meta charset[^>]*>/i.test(html) ? html.replace(/(<meta charset[^>]*>)/i, `$1\n    ${early}`) : html.replace('<head>', `<head>\n    ${early}`);
         const css: string[] = [];
         const head = html.replace(/\s*<link rel="stylesheet"[^>]*>/g, (m) => (css.push(m.trim()), ''));
-        const splash = quickSplash({ consent: parseConsentMode(process.env.VITE_CONSENT_MODE), policyUrl: PRIVACY_POLICY_URL });
+        // ранние события до бандла (OPS-08) — только в редакции с аналитикой; ключ id устройства — как у device.ts
+        const ed = parseEdition(process.env.VITE_EDITION);
+        const beaconKey = featureIn(ed, 'analytics') ? (process.env.VITE_STORAGE_PREFIX ?? '') + 'ar.device' : undefined;
+        const splash = quickSplash({ consent: parseConsentMode(process.env.VITE_CONSENT_MODE), policyUrl: PRIVACY_POLICY_URL, beaconKey });
         return head.replace('<div id="app"></div>', `${splash}\n    ${css.join('\n    ')}\n    <div id="app"></div>`);
       },
     },

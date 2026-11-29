@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { Analytics, EVENTS, PROPS, sanitize, ENDPOINT, BATCH_MAX } from '../src/analytics';
+import { Analytics, EVENTS, ERROR_EVENTS, PROPS, sanitize, ENDPOINT, BATCH_MAX } from '../src/analytics';
 import { createProgressServer, FUNNEL, cleanProps, type ProgressServer } from '../server/progress/server.mjs';
 
 const DEV = '0f8fad5b-d9cb-469f-a165-70867728950e';
@@ -14,7 +14,8 @@ const PII = { name: 'Маша', text: 'меня зовут Маша', card: '220
 
 describe('аналитика: клиент', () => {
   it('список событий клиента и сервера совпадает', () => {
-    expect([...EVENTS]).toEqual(FUNNEL);
+    expect([...EVENTS, ...ERROR_EVENTS]).toEqual(FUNNEL);
+    for (const n of ERROR_EVENTS) expect(cleanProps(n, Object.fromEntries(Object.entries(PROPS[n] ?? {}).map(([k, t]) => [k, t === 'num' ? 5 : 'x1'])))).toEqual(Object.fromEntries(Object.entries(PROPS[n] ?? {}).map(([k, t]) => [k, t === 'num' ? 5 : 'x1'])));
   });
   it('неизвестное событие — не уходит', () => {
     expect(sanitize('typed_name', { name: 'Маша' })).toBeNull();
@@ -129,6 +130,16 @@ for (const kind of ['file', 'sqlite'] as const) {
       expect((await post({ device: DEV, edition: 'pilot', events: [{ name: 'open' }] })).status).toBe(429);
       expect((await post({ device: DEV, edition: 'pilot', events: Array(41).fill({ name: 'open' }) })).status).toBe(413);
       expect((await post({ device: DEV2, edition: 'pilot', events: [] })).status).toBe(400);
+    });
+    it('OPS-08: события ошибок и sha сборки (b → props.b) сохраняются; чужое b выбрасывается', async () => {
+      expect((await post({ device: DEV, edition: 'pilot', b: 'abc1234', events: [{ name: 'app_error', props: { k: 'error', f: 'main', ln: 12, msg: 'Маша' } }, { name: 'boot_fail', props: { why: 'timeout', ms: 40000 } }] })).status).toBe(204);
+      expect((await post({ device: DEV, edition: 'pilot', b: 'Маша', name: 'gl_lost', props: { restored: 1 } })).status).toBe(204);
+      const rows = p.store.eventRows(0);
+      expect(rows.map((r: { name: string; props: Record<string, unknown> }) => [r.name, r.props])).toEqual([
+        ['app_error', { k: 'error', f: 'main', ln: 12, b: 'abc1234' }],
+        ['boot_fail', { why: 'timeout', ms: 40000, b: 'abc1234' }],
+        ['gl_lost', { restored: 1 }],
+      ]);
     });
     it('stats: 401 без токена и с неверным, с токеном — воронка по дням и редакциям', async () => {
       expect((await fetch(base + '/api/progress/stats')).status).toBe(401);

@@ -220,6 +220,10 @@ export class Analytics {
     if (alias) this.track(alias, { ms: this.o.clock?.() ?? 0, ...(ev.props.id ? { id: ev.props.id } : {}) }, true);
     return ok;
   }
+  /** событие уже ушло другим путём (ранний beacon заставки): once-события больше не отправляются */
+  markSent(name: EventName) {
+    this.once.add(name);
+  }
   /** сколько секунд идёт сессия */
   seconds() {
     return Math.round(((this.o.now ?? Date.now)() - this.startedAt) / 1000);
@@ -259,7 +263,11 @@ export function bootAnalytics(): Analytics {
   const q = quickBridge();
   if (q) {
     const a = inst;
-    for (const [n, p] of q.ev.splice(0)) a.track(n as EventName, p, ONCE.has(n));
+    // третье поле — заставка уже отправила событие сама (до бандла, OPS-08): второй раз не шлём, но «раз за сессию» помним
+    for (const [n, p, sent] of q.ev.splice(0)) {
+      if (sent) a.markSent(n as EventName);
+      else a.track(n as EventName, p, ONCE.has(n));
+    }
     q.track = (n, p) => {
       a.track(n as EventName, p, ONCE.has(n));
     };

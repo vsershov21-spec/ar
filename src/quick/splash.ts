@@ -58,6 +58,12 @@ export const BOOT_GRACE_MS = 3_000;
 export interface SplashOptions {
   consent: ConsentMode;
   policyUrl: string;
+  /**
+   * Ранние события до бандла (OPS-08): splash_shown, cta_tap, boot_fail, boot_retry уходят sendBeacon прямо из
+   * заставки — дети, ушедшие на медленной сети до загрузки бандла, видны в воронке. Ключ localStorage id устройства
+   * (с префиксом редакции, например «pilot:ar.device»); нет — ранних отправок нет (редакция без аналитики).
+   */
+  beaconKey?: string;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -259,7 +265,14 @@ var Q=window.__quick=window.__quick||{};Q.ev=[];Q.tapped=false;Q.ready=false;
 var el=document.getElementById('quick');if(!el)return;
 var qs=new URLSearchParams(location.search);
 function now(){return Math.round(performance.now())}
-function ev(n,p){p=p||{};p.ms=now();Q.ev.push([n,p]);if(Q.track)Q.track(n,p)}
+var EB={splash_shown:1,cta_tap:1,boot_fail:1,boot_retry:1};
+function uuid(){try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}var b=new Uint8Array(16);crypto.getRandomValues(b);b[6]=b[6]&15|64;b[8]=b[8]&63|128;var h='';for(var i=0;i<16;i++)h+=(b[i]+256).toString(16).slice(1);return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)}
+function early(n,p){var B=window.__quickBeacon;if(!B||!EB[n]||qs.has('noanalytics')||!navigator.sendBeacon)return false;
+ try{var d=localStorage.getItem(B.k);if(!/^[0-9a-f-]{36}$/.test(d||'')){d=uuid();localStorage.setItem(B.k,d)}
+ var m=document.querySelector('meta[name="ar-build"]'),bs=((m&&m.getAttribute('content'))||'').split(' ')[0],src=qs.get('src'),o={device:d,edition:B.e,name:n,props:p};
+ if(/^[0-9a-f]{7,12}$/.test(bs))o.b=bs;if(src&&/^[A-Za-z0-9]{1,32}$/.test(src))o.src=src;
+ return navigator.sendBeacon('/api/progress/event',new Blob([JSON.stringify(o)],{type:'text/plain'}))}catch(e){return false}}
+function ev(n,p){p=p||{};p.ms=now();if(Q.track){Q.ev.push([n,p]);Q.track(n,p);return}Q.ev.push([n,p,early(n,p)])}
 Q.emit=ev;
 requestAnimationFrame(function(){requestAnimationFrame(function(){ev('splash_shown')})});
 var AC=window.AudioContext||window.webkitAudioContext;
@@ -388,7 +401,7 @@ export function quickSplash(o: SplashOptions): string {
     </div>
   </div>
 </div>
-<script>${SCRIPT}</script>`;
+${o.beaconKey ? `<script>window.__quickBeacon=${JSON.stringify({ k: o.beaconKey, e: o.beaconKey.split(':')[0] || 'mvp' }).replace(/</g, '\\u003c')}</script>` : ''}<script>${SCRIPT}</script>`;
 }
 
 /** тот же скрипт — для теста ограничений камеры */

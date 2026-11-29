@@ -55,7 +55,9 @@ export const FUNNEL = ['open', 'onboarding_done', 'camera_granted', 'card_landed
   // микрофон: вход сломался (src/voice/mic.ts health) — причина
   'mic_issue',
   // онборды в сервисы (src/ui/serviceOnboard.ts): шаг онборда — сервис и метка шага
-  'onb_step'];
+  'onb_step',
+  // ошибки и сбои с телефонов (OPS-08, src/analytics ERROR_EVENTS, docs/ANALYTICS.md «Ошибки и сбои»): без текстов и ПДн
+  'app_error', 'gl_lost', 'boot_fail', 'boot_retry', 'model_fail'];
 const EVENT_PROPS = {
   card_landed: { ms: 'num' }, action: { id: 'id' }, game_start: { id: 'id' }, game_end: { id: 'id' }, cat_switch: { to: 'id' },
   home_enter: { reason: 'id' }, card_lost: { count: 'num' }, sberkids_click: { kind: 'id' }, session_end: { sec: 'num' },
@@ -66,7 +68,14 @@ const EVENT_PROPS = {
   voice_issue: { reason: 'id', ms: 'num', net: 'num', dec: 'num', warm: 'num', ev: 'id', ctx: 'id' },
   mic_issue: { reason: 'id', ctx: 'id', node: 'id', ms: 'num', sr: 'num' },
   onb_step: { svc: 'id', step: 'id', n: 'num', kind: 'id', at: 'id' },
+  app_error: { k: 'id', w: 'id', h: 'id', f: 'id', ln: 'num', col: 'num', ph: 'id', p: 'id' },
+  gl_lost: { restored: 'num', ms: 'num', sec: 'num', ph: 'id' },
+  boot_fail: { why: 'id', ms: 'num' },
+  boot_retry: { ms: 'num' },
+  model_fail: { persona: 'id', why: 'id', at: 'id' },
 };
+/** sha сборки клиента (поле b тела, meta ar-build): хранится в props.b — сбой связывается с выпуском */
+export const BUILD_RE = /^[0-9a-f]{7,12}$/;
 /** метка источника из QR (?src=, src/analytics readSrc): латиница и цифры до 32 символов; хранится в props.src (формат строк не меняется) */
 export const SRC_RE = /^[A-Za-z0-9]{1,32}$/;
 const PROP_ID_RE = /^[a-z0-9_:.-]{1,32}$/i;
@@ -220,6 +229,7 @@ export async function createProgressServer(opts = {}) {
     if (!DEVICE_RE.test(device)) throw new HttpError(400, 'device: uuid v4');
     if (typeof b.edition !== 'string' || !EDITION_RE.test(b.edition)) throw new HttpError(400, 'edition');
     const src = typeof b.src === 'string' && SRC_RE.test(b.src) ? b.src : null;
+    const build = typeof b.b === 'string' && BUILD_RE.test(b.b) ? b.b : null;
     // пачка: неизвестные события выбрасываются по одному, лимит на устройство — по событиям (что не влезло — 429)
     if (!Array.isArray(b.events) && JSON.stringify(b).length > LIMITS.eventBytes) throw new HttpError(413, 'event: too large');
     const list = Array.isArray(b.events) ? b.events.slice(0, LIMITS.batchEvents) : [b];
@@ -231,6 +241,7 @@ export async function createProgressServer(opts = {}) {
       if (!rEvent.hit(device)) break;
       const props = cleanProps(e.name, e.props);
       if (src) props.src = src;
+      if (build) props.b = build;
       store.addEvent({ ts: now(), device, edition: b.edition, name: e.name, props });
       n++;
     }

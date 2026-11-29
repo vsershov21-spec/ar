@@ -11,7 +11,7 @@ export interface EarlyCam {
 }
 
 export interface QuickBridge {
-  ev: [string, Record<string, unknown>][];
+  ev: [string, Record<string, unknown>, boolean?][];
   tapped: boolean;
   ready: boolean;
   ctx?: AudioContext;
