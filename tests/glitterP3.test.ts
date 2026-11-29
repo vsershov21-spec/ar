@@ -83,8 +83,10 @@ describe('glitter p3: флаг ?models=p3', () => {
     const { modelsVariant, variantGlb, collidersUrl } = await import('../src/character/modelVariant');
     expect(modelsVariant('?models=p3', false)).toBe('p3');
     expect(modelsVariant('?models=v2', true)).toBe('v2');
-    expect(modelsVariant('', true)).toBe('p3');
-    expect(modelsVariant('', false)).toBe('v2');
+    expect(modelsVariant('', true, false)).toBe('p3');
+    // с 29.11 Блёстка v5 по умолчанию (model.glitterV5) — главнее p3
+    expect(modelsVariant('', true, true)).toBe('v5');
+    expect(modelsVariant('', false, false)).toBe('v2');
     expect(modelsVariant('?models=v1', true)).toBe('v1');
     expect(variantGlb('/models/glitter_v1.glb', 'p3', 'shader')).toBe('/models/v2/glitter_p3.glb');
     expect(variantGlb('/models/glitter_v1.glb', 'p3', 'morph')).toBe('/models/v2/glitter_p3.glb');

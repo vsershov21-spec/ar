@@ -12,7 +12,7 @@ describe('glitter p4: флаг ?models=p4', () => {
   it('modelsVariant/variantGlb/collidersUrl: p4 только явным параметром, лицо шейдером', async () => {
     const { modelsVariant, variantGlb, collidersUrl } = await import('../src/character/modelVariant');
     expect(modelsVariant('?models=p4', false)).toBe('p4');
-    expect(modelsVariant('', false)).toBe('v2');
+    expect(modelsVariant('', false, false)).toBe('v2');
     expect(variantGlb('/models/glitter_v1.glb', 'p4', 'shader')).toBe('/models/v2/glitter_p4.glb');
     expect(variantGlb('/models/glitter_v1.glb', 'p4', 'morph')).toBe('/models/v2/glitter_p4.glb');
     expect(variantGlb('/models/hooligan_v1.glb', 'p4', 'shader')).toBe('/models/v2/hooligan_p1.glb');

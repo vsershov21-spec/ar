@@ -1080,6 +1080,8 @@ export const TESTS = [
       await P.must(() => window.__app.charFor === 'glitter', 30000, 'модель Блёстки загружена');
       const r = await P.ev(() => ({ p: window.__app.director.persona.id, url: window.__app.character.url, phase: window.__app.director.state.phase }));
       assert(r.p === 'glitter' && /glitter/.test(r.url), `кот ${r.p}, модель ${r.url}`);
+      // с 29.11 Блёстка по умолчанию — v5 (model.glitterV5); E2E_Q=models=… — своя модель
+      if (!/models=/.test(process.env.E2E_Q ?? '')) assert(/glitter_v5/.test(r.url), `Блёстка не v5: ${r.url}`);
       assert(await P.until(() => (window.__qaRec ?? []).some((x) => x.kind === 'log' && /предмет появления: mirror/.test(x.s)), 20000), 'нет зеркальца при появлении Блёстки');
       assert(!(await P.ev(() => document.body.innerText.includes('Каким мне быть'))), 'лист «Каким мне быть?»');
     },

@@ -4,11 +4,12 @@ import { filterSearch } from '../src/config/edition';
 import { FurTone } from '../src/character/furTone';
 
 describe('поколение моделей котов: v2 по умолчанию, прежний вид — ?models=v1 (lab и /test)', () => {
-  it('без параметра (и ?models=v2, и неизвестное значение) — v2: основы p1 по рефам', () => {
-    expect(modelsVariant('')).toBe('v2');
-    expect(modelsVariant('?nocard=off')).toBe('v2');
+  it('без параметра (и ?models=v2, и неизвестное значение) — v2: основы p1 по рефам (Блёстка v5 — отдельно, glitterV5.test.ts)', () => {
+    expect(modelsVariant('', false, false)).toBe('v2');
+    expect(modelsVariant('?nocard=off', false, false)).toBe('v2');
     expect(modelsVariant('?models=v2')).toBe('v2');
-    expect(modelsVariant('?models=zzz')).toBe('v2');
+    expect(modelsVariant('?models=zzz', false, false)).toBe('v2');
+    expect(modelsVariant('?models=zzz')).toBe('v5');
     // путь по умолчанию (variant не задан, location нет; vitest — редакция lab, face.morph вкл.) — риг лица p2
     expect(variantGlb('models/kind_v1.glb')).toBe('models/v2/kind_p2.glb');
     // лицо шейдером (MVP, пилот, ?face=shader) — p1
@@ -46,7 +47,7 @@ describe('поколение моделей котов: v2 по умолчани
     // чужая модель (?glb=…) не подменяется
     expect(variantGlb('models/character.glb', 'v2')).toBe('models/character.glb');
   });
-  it('параметр models: v1/v2h в lab остаются, в MVP и пилоте — только со страницы /test; v2 (= по умолчанию) — везде', () => {
+  it('параметр models: v1/v2h в lab остаются, в MVP и пилоте — только со страницы /test; v5 (= по умолчанию) — везде', () => {
     for (const v of ['v1', 'v2h']) {
       expect(filterSearch(`?models=${v}`, 'lab').search).toBe(`models=${v}`);
       expect(filterSearch(`?models=${v}`, 'mvp').search).toBe('');
@@ -54,9 +55,10 @@ describe('поколение моделей котов: v2 по умолчани
       expect(filterSearch(`?from=test&models=${v}`, 'pilot').search).toBe(`from=test&models=${v}`);
       expect(filterSearch(`?from=test&models=${v}`, 'mvp').search).toBe(`from=test&models=${v}`);
     }
-    // вырезанный ?models=v1 в пилоте → вид по умолчанию (v2), а не прежний
-    expect(modelsVariant('?' + filterSearch('?models=v1', 'pilot').search)).toBe('v2');
-    expect(filterSearch('?models=v2', 'pilot').search).toBe('models=v2');
+    // вырезанный ?models=v1 в пилоте → вид по умолчанию (v5: Хулиган и Добряк — p1, Блёстка — v5), а не прежний
+    expect(modelsVariant('?' + filterSearch('?models=v1', 'pilot').search)).toBe('v5');
+    expect(filterSearch('?models=v2', 'pilot').search).toBe('');
+    expect(filterSearch('?models=v5', 'pilot').search).toBe('models=v5');
   });
   it('тон меха: наушники и фатин v2 не тонируются, у v1 — как раньше', () => {
     expect(FurTone.isFur('Headphones_Hooligan', true)).toBe(false);

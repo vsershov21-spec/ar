@@ -14,11 +14,19 @@ type J = {
   asset: { extras?: Record<string, unknown> };
 };
 
-describe('glitter v5: флаг ?models=v5', () => {
-  it('modelsVariant/variantGlb/collidersUrl: v5 только явным параметром, лицо своё при любом faceMode', async () => {
+describe('glitter v5: по умолчанию во всех редакциях (model.glitterV5, 29.11), прежняя p1 — ?models=v2|p1', () => {
+  it('modelsVariant/variantGlb/collidersUrl: v5 по умолчанию, лицо своё при любом faceMode; Хулиган и Добряк — как при v2', async () => {
     const { modelsVariant, variantGlb, collidersUrl } = await import('../src/character/modelVariant');
-    expect(modelsVariant('?models=v5', false)).toBe('v5');
-    expect(modelsVariant('', false)).toBe('v2');
+    expect(modelsVariant('?models=v5', false, false)).toBe('v5');
+    expect(modelsVariant('', false, false)).toBe('v2');
+    expect(modelsVariant('', false, true)).toBe('v5');
+    expect(modelsVariant('')).toBe('v5');
+    // прежняя Блёстка — явным параметром
+    expect(modelsVariant('?models=v2', false, true)).toBe('v2');
+    expect(modelsVariant('?models=p1', false, true)).toBe('v2');
+    // Хулиган и Добряк при v5 — те же файлы, что при v2, в любом режиме лица
+    for (const c of ['hooligan', 'kind'])
+      for (const f of ['shader', 'morph'] as const) expect(variantGlb(`/models/${c}_v1.glb`, 'v5', f)).toBe(variantGlb(`/models/${c}_v1.glb`, 'v2', f));
     expect(variantGlb('/models/glitter_v1.glb', 'v5', 'shader')).toBe('/models/v2/glitter_v5.glb');
     expect(variantGlb('/models/glitter_v1.glb', 'v5', 'morph')).toBe('/models/v2/glitter_v5.glb');
     expect(variantGlb('/models/hooligan_v1.glb', 'v5', 'shader')).toBe('/models/v2/hooligan_p1.glb');
@@ -27,13 +35,24 @@ describe('glitter v5: флаг ?models=v5', () => {
     expect(collidersUrl('/models/v2/glitter_v5.glb')).toBe('/models/v2/glitter_v5_colliders.json');
   });
 
-  it('редакции: ?models=v5 — lab, в MVP и пилоте — только со страницы /test', async () => {
-    const { filterSearch, PARAMS } = await import('../src/config/edition');
-    expect(filterSearch('?models=v5', 'lab').search).toBe('models=v5');
-    expect(filterSearch('?models=v5', 'pilot').search).toBe('');
-    expect(filterSearch('?models=v5', 'mvp').search).toBe('');
-    expect(filterSearch('?from=test&models=v5', 'pilot').search).toBe('from=test&models=v5');
-    expect(PARAMS.models.keep).not.toContain('v5');
+  it('редакции: v5 по умолчанию в lab, MVP и пилоте; прежняя p1 (?models=v2|p1) — lab и /test', async () => {
+    const { filterSearch, featureIn, PARAMS } = await import('../src/config/edition');
+    const { modelsVariant } = await import('../src/character/modelVariant');
+    for (const ed of ['lab', 'mvp', 'pilot'] as const) {
+      expect(featureIn(ed, 'model.glitterV5')).toBe(true);
+      // ?models=v5 (= по умолчанию) не вырезается
+      expect(filterSearch('?models=v5', ed).search).toBe('models=v5');
+    }
+    expect(PARAMS.models.keep).toContain('v5');
+    for (const v of ['v2', 'p1']) {
+      expect(filterSearch(`?models=${v}`, 'lab').search).toBe(`models=${v}`);
+      expect(filterSearch(`?models=${v}`, 'pilot').search).toBe('');
+      expect(filterSearch(`?models=${v}`, 'mvp').search).toBe('');
+      expect(filterSearch(`?from=test&models=${v}`, 'pilot').search).toBe(`from=test&models=${v}`);
+      // вырезанный параметр в пилоте → Блёстка v5
+      expect(modelsVariant('?' + filterSearch(`?models=${v}`, 'pilot').search, false, featureIn('pilot', 'model.glitterV5'))).toBe('v5');
+      expect(modelsVariant('?' + filterSearch(`?from=test&models=${v}`, 'pilot').search, false, true)).toBe('v2');
+    }
   });
 
   it('GLB: 71 кость как у Хулигана, одна сетка Tripo + веки, ключи рта/бровей, мех как у Хулигана, без накладок лица', () => {

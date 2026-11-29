@@ -32,7 +32,9 @@ import { feature } from '../config/edition';
  * scripts/models/build_glitter_v5.sh): вид Tripo 1:1 — лицо, текстура и форма не меняются (без FurTone, без
  * наших глаз/рта); добавлены только скелет как у Хулигана (концевые кости, уши, хвост), веки-«шторки» с ресницами
  * Tripo и морфы рта/бровей (character/v5Face.ts) → models/v2/glitter_v5.glb + glitter_v5_colliders.json.
- * Только ?models=v5 (lab; MVP и пилот — со страницы /test), по умолчанию нигде; лицо — свои морфы при любом faceMode.
+ * С 29.11 (продакт утвердил v5h) — Блёстка ПО УМОЛЧАНИЮ во всех редакциях (функция model.glitterV5); лицо — свои морфы
+ * при любом faceMode. Хулиган и Добряк при v5 — как при v2 (p1, при face.morph — p2). Прежняя Блёстка (p1) —
+ * ?models=v2 или ?models=p1 (lab; MVP и пилот — со страницы /test, ?from=test).
  */
 export type ModelsVariant = 'v1' | 'v2' | 'v2h' | 'p3' | 'p4' | 'v5';
 
@@ -59,12 +61,19 @@ export const V2_BASE: Record<string, 'v2' | 'p1'> = { glitter: 'p1', hooligan: '
 export const P1_OWN_COLLIDERS = new Set(['glitter', 'hooligan', 'kind']);
 
 /**
- * ?models=v1 → 'v1', ?models=v2h → 'v2h', ?models=p3 → 'p3', ?models=p4 → 'p4', ?models=v5 → 'v5', ?models=v2 → 'v2'; без параметра — 'p3', если включена
- * функция model.glitterP3 (lab), иначе 'v2' (адрес уже прошёл guardUrl: в MVP/пилоте без /test параметра нет)
+ * ?models=v1 → 'v1', ?models=v2h → 'v2h', ?models=p3 → 'p3', ?models=p4 → 'p4', ?models=v5 → 'v5', ?models=v2 | p1 → 'v2'
+ * (прежняя Блёстка p1); без параметра — 'v5', если включена функция model.glitterV5 (с 29.11 — все редакции), иначе 'p3',
+ * если включена model.glitterP3, иначе 'v2' (адрес уже прошёл guardUrl: в MVP/пилоте без /test параметра нет)
  */
-export function modelsVariant(search = typeof location !== 'undefined' ? location.search : '', p3 = feature('model.glitterP3')): ModelsVariant {
+export function modelsVariant(
+  search = typeof location !== 'undefined' ? location.search : '',
+  p3 = feature('model.glitterP3'),
+  v5 = feature('model.glitterV5'),
+): ModelsVariant {
   const m = new URLSearchParams(search).get('models');
-  return m === 'v1' ? 'v1' : m === 'v2h' ? 'v2h' : m === 'p3' ? 'p3' : m === 'p4' ? 'p4' : m === 'v5' ? 'v5' : m === 'v2' ? 'v2' : p3 ? 'p3' : 'v2';
+  if (m === 'v1' || m === 'v2h' || m === 'p3' || m === 'p4' || m === 'v5' || m === 'v2') return m;
+  if (m === 'p1') return 'v2';
+  return v5 ? 'v5' : p3 ? 'p3' : 'v2';
 }
 
 export const modelsV2 = (search?: string) => modelsVariant(search) !== 'v1';
