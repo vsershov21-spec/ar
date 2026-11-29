@@ -7,14 +7,17 @@
 #   npm run release:promote -- --skip-checks     — без проверок (только если этот коммит уже проверен — сказать продакту)
 #
 # Проверки — в отдельном git worktree на этом коммите (локальные правки не влияют), node_modules — симлинком на
-# корневой: tsc → полный vitest последовательно → npm run build → npm run e2e:pilot. Любая красная — стоп, без push.
+# корневой: tsc → полный vitest последовательно → npm run build → дымовой тест сборки /mvp (release-smoke) →
+# npm run e2e:pilot. Любая красная — стоп, без push. После push — тег pilot-<UTC> (по нему release:rollback находит
+# прошлые выпуски) с хэшем кода /mvp: сервер собирает тот же коммит сам, release-check.sh code=<хэш> сверяет, что на
+# сайте тот же код (index.html + assets/), что проверили здесь (OPS-05).
 # Push — обычный (без --force): release может только догонять main. Release ушёл вбок (hotfix прямо в release) —
 # скрипт откажет: сначала влить этот коммит в main.
 # Запускать на машине разработчика / в песочнице Claude (нужен push в GitHub). На сервере не запускается: в
 # scripts/deploy/ его нет — ar-auto его не выполнит.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-DRY=0; SKIP=0; TARGET=""
+DRY=0; SKIP=0; TARGET=""; CODE=""
 for a in "$@"; do
   case "$a" in
     --dry) DRY=1 ;;
@@ -51,12 +54,18 @@ if [ "$SKIP" = 0 ]; then
     echo "=== tsc ===" && npx tsc --noEmit
     echo "=== vitest (последовательно) ===" && npx vitest run --no-file-parallelism
     echo "=== build ===" && npm run build
+    echo "=== release-smoke ===" && node scripts/build/release-smoke.mjs --dist dist --sha "$SHORT" && node scripts/build/release-smoke.mjs --dist dist --json > "$WT.smoke.json"
     echo "=== e2e:pilot ===" && npm run e2e:pilot
   ) || { echo "СТОП: проверки красные — release не трогаю"; exit 1; }
+  CODE=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).info.code||"")}catch{console.log("")}' "$WT.smoke.json" 2>/dev/null || true)
+  rm -f "$WT.smoke.json"
   echo "проверки зелёные на $SHORT"
 fi
 
 if [ "$DRY" = 1 ]; then echo "--dry: push не делаю (git push origin $SHA:refs/heads/$RB)"; exit 0; fi
 git push origin "$SHA:refs/heads/$RB"
-echo "release → $SHORT. Через 2–15 мин /mvp соберётся из release (первая сборка нового коммита — дольше)."
-echo "Проверка: node scripts/automation/enqueue.mjs script scripts/deploy/release-check.sh -- release=$SHORT  (затем push main)"
+TAG="pilot-$(date -u +%Y%m%dT%H%M%S)"
+git tag -a "$TAG" -m "pilot $SHORT${CODE:+ code=$CODE}" "$SHA" && git push -q origin "refs/tags/$TAG" || echo "тег $TAG не запушен — release:rollback его не увидит"
+echo "release → $SHORT (тег $TAG). Через 2–15 мин /mvp соберётся из release (первая сборка нового коммита — дольше)."
+echo "Проверка: bash scripts/deploy/release-check.sh release=$SHORT${CODE:+ code=${CODE:0:16}}"
+echo "  (или задачей ar-auto: node scripts/automation/enqueue.mjs script scripts/deploy/release-check.sh -- release=$SHORT)"

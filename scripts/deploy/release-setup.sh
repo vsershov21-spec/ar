@@ -52,6 +52,12 @@ BAK=$DST.bak.$(date +%s)
 cp -a "$DST" "$BAK" || { echo "ПЛОХО: бэкап не сделан"; exit 1; }
 install -m 0755 -o root -g root "$T/ar-update.sh" "$DST" || { echo "ПЛОХО: install"; exit 1; }
 echo "установлен $DST (прежний — $BAK)"
+# помощники с того же коммита (OPS-02/09): быстрый откат /mvp и мониторинг — не обязательны для сборки
+for pair in "server/ar-update/ar-rollback.sh:/usr/local/bin/ar-rollback" "server/monitor/ar-monitor.sh:/usr/local/bin/ar-monitor.sh"; do
+  src=${pair%%:*}; dst=${pair#*:}
+  if curl -fsSL "$RAW/$src" -o "$T/h" && bash -n "$T/h"; then install -m 0755 -o root -g root "$T/h" "$dst" && echo "установлен $dst"
+  else echo "ВНИМАНИЕ: $src не скачался — $dst не обновлён"; fi
+done
 LOG0=$(stat -c %s "$BASE/update.log" 2>/dev/null || echo 0)
 
 ok=1
