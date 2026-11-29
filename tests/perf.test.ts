@@ -5,8 +5,8 @@ import { FUR_LEVELS, PHONE_SHELLS_V2, buildFurShells, furLayersFor, furVisibleCo
 import { modelUrl } from '../src/core/modelUrl';
 
 /** n секунд кадров с частотой fps */
-const run = (q: AdaptiveQuality, fps: number, sec: number) => {
-  for (let t = 0; t < sec; t += 1 / fps) q.tick(1 / fps);
+const run = (q: AdaptiveQuality, fps: number, sec: number, cap = 0) => {
+  for (let t = 0; t < sec; t += 1 / fps) q.tick(1 / fps, cap);
 };
 
 describe('адаптивное качество', () => {
@@ -35,6 +35,54 @@ describe('адаптивное качество', () => {
   it('экран 30 Гц (энергосбережение iOS) — не «тормоза»: качество не трогаем', () => {
     const q = new AdaptiveQuality(null);
     run(q, 30, 30);
+    expect(q.level).toBe(0);
+  });
+
+  // AR-14 (ревью 30.11): порог — доля от потолка энергобюджета, как в docs/PERF.md п. 2
+  it('22 к/с под потолком 30 (normal) — тормозит: ступень вниз (два окна подряд)', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 22, 3 + 2.2, 30);
+    expect(q.level).toBe(0); // одно плохое окно — ещё не повод
+    run(q, 22, 2.1, 30);
+    expect(q.level).toBe(1);
+  });
+
+  it('26 к/с под потолком 30 — норма (≥ 0,8 потолка): уровень не трогаем', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 26, 40, 30);
+    expect(q.level).toBe(0);
+  });
+
+  it('короткий boost 35 к/с (касание 1,2 с) посреди normal 30 — без смены уровня', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 30, 3.5, 30);
+    for (let i = 0; i < 15; i++) {
+      run(q, 35, 1.2, 60);
+      run(q, 30, 1.5, 30);
+    }
+    expect(q.level).toBe(0);
+  });
+
+  it('долгий boost 35 к/с — не роняет до min: не больше одной ступени за boost', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 35, 3 + 30, 60);
+    expect(q.level).toBe(1);
+    expect(q.level).toBeLessThan(QUALITY_LEVELS.length - 1);
+  });
+
+  it('долгий boost 25 к/с — сильно медленно: вниз', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 25, 3 + 2.2, 60);
+    expect(q.level).toBe(1);
+  });
+
+  it('гистерезис: плохое и хорошее окна вперемешку — без смены уровня', () => {
+    const q = new AdaptiveQuality(null);
+    run(q, 30, 3.2, 30);
+    for (let i = 0; i < 10; i++) {
+      run(q, 22, 2.05, 30);
+      run(q, 29, 2.05, 30);
+    }
     expect(q.level).toBe(0);
   });
 

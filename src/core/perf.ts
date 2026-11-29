@@ -154,6 +154,13 @@ export interface QualityOptions {
 /** вверх — после стольких секунд ровной частоты; уровень, с которого уже падали после подъёма, — вдвое дольше (до 160 с) */
 const UP_HOLD = 10;
 const UP_HOLD_MAX = 160;
+/** вниз: доля реальной частоты от потолка энергобюджета (normal/calm 30/20 к/с и boost/без потолка 60) */
+export const DOWN_NORMAL = 0.8;
+export const DOWN_BOOST = 0.67;
+/** настолько медленно — вниз сразу, без второго окна */
+export const DOWN_SEVERE = 0.5;
+/** вверх: окно не хуже этой доли потолка */
+export const UP_RATIO = 0.92;
 
 export class AdaptiveQuality {
   level = 0;
@@ -168,7 +175,8 @@ export class AdaptiveQuality {
   private cooldown = 0;
   /** не судить первые секунды (компиляция шейдеров, загрузка) */
   private warmup = 3;
-  private readonly target: number;
+  /** прежняя цель «к/с при 60» (50): FPS-метр и отладка; решения — доли от потолка (DOWN_*, UP_RATIO) */
+  readonly target: number;
   /** сколько ждать ровной частоты перед подъёмом НА уровень i (растёт, если после подъёма снова тормозило) */
   private hold: number[] = QUALITY_LEVELS.map(() => UP_HOLD);
   /** куда и когда (с от старта регулятора) поднимались последний раз */
@@ -201,53 +209,78 @@ export class AdaptiveQuality {
   pause(sec = 1.5) {
     this.win = [];
     this.winT = 0;
+    this.winCap = -1;
+    this.winMixed = false;
+    this.badRun = 0;
     this.warmup = Math.max(this.warmup, sec);
   }
 
-  private capped = false;
+  /** окно, в котором энергобюджет менял потолок (boost ↔ normal): частоту окна сравниваем с потолком каждого кадра */
+  private winCap = -1;
+  private winMixed = false;
+  /** плохих окон подряд (гистерезис вниз: одно окно — случайность, два подряд — тормозит) */
+  private badRun = 0;
+  /** шаг вниз в boost: пока потолок boost не ушёл, второй шаг по boost не делаем (касание не роняет до min) */
+  private boostDrop = false;
   /**
-   * dt — реальный интервал между кадрами, с; capFps — частота, которую сейчас просит энергобюджет (0 — без потолка).
-   * При потолке 30/20 к/с интервал приводим к «как при 60» (dt · cap / 60): медленно — относительно потолка,
-   * иначе бюджет и адаптация подстёгивали бы друг друга (кадров меньше → «тормозит» → хуже картинка).
+   * dt — реальный интервал между кадрами, с; capFps — потолок энергобюджета на этом кадре (0 — без потолка = 60).
+   * Судим долю от потолка (AR-14, docs/PERF.md п. 2): медиана реальной частоты окна / потолок окна.
+   *   · normal/calm (потолок < 60): вниз, если < 0,8 потолка (30 → < 24 к/с) два окна подряд;
+   *   · boost/без потолка (60): вниз, если < 0,67 (≈ 40 к/с) два окна подряд и не дальше одной ступени за boost;
+   *   · очень медленно (< 0,5 потолка) — сразу, без второго окна;
+   *   · окно, в котором потолок менялся (касание 1,2 с → boost), не судим: короткий boost — не повод.
    */
   tick(dt: number, capFps = 0) {
     if (this.fixed) return;
-    const norm = capFps > 0 && capFps < 60 ? capFps / 60 : 1;
-    if (norm < 1) this.capped = true;
+    const cap = capFps > 0 && capFps < 60 ? capFps : 60;
     if (this.warmup > 0) {
       this.warmup -= dt;
       return;
     }
     if (dt > 2) return; // пауза (свёрнуто, отладчик) — не кадр; скрытие вкладки сбрасывает окно само (pause)
     this.clock += dt;
-    this.win.push(dt * norm);
+    if (this.winCap < 0) this.winCap = cap;
+    else if (cap !== this.winCap) this.winMixed = true;
+    if (cap < 60) this.boostDrop = false;
+    this.win.push(dt);
     this.winT += dt;
     if (this.cooldown > 0) this.cooldown -= dt;
     if (this.winT < 2) return;
     const s = [...this.win].sort((a, b) => a - b);
     const med = s[Math.floor(s.length / 2)];
     const fps = 1 / med;
-    this.lastFps = fps;
+    const winCap = this.winCap;
+    const mixed = this.winMixed;
+    // FPS-метр — «как при 60» (как раньше: 30 к/с под потолком 30 → 60)
+    this.lastFps = (fps * 60) / winCap;
     this.win = [];
     this.winT = 0;
-    const wasCapped = this.capped;
-    this.capped = false;
+    this.winCap = -1;
+    this.winMixed = false;
+    if (mixed) return; // потолок менялся посреди окна — частота смешанная, не судим (ни вниз, ни вверх)
     if (this.cooldown > 0) return;
-    // экран 30 Гц / энергосбережение iOS (rAF 30) — это не «тормозит»: снижать качество бессмысленно
-    const target = this.target;
-    const capped30 = !wasCapped && fps > 28 && fps < 32.5 && s[Math.floor(s.length * 0.1)] > 1 / 34;
-    if (fps < target * 0.8 && !capped30 && this.level < QUALITY_LEVELS.length - 1) {
+    const ratio = fps / winCap;
+    const boost = winCap >= 60;
+    // экран 30 Гц / энергосбережение iOS (rAF 30) без потолка — это не «тормозит»: снижать качество бессмысленно
+    const capped30 = boost && fps > 28 && fps < 32.5 && s[Math.floor(s.length * 0.1)] > 1 / 34;
+    const bad = !capped30 && ratio < (boost ? DOWN_BOOST : DOWN_NORMAL);
+    this.badRun = bad ? this.badRun + 1 : 0;
+    const severe = bad && ratio < DOWN_SEVERE;
+    const top = QUALITY_LEVELS.length - 1;
+    if (bad && (severe || this.badRun >= 2) && this.level < top && !(boost && this.boostDrop && !severe)) {
       // упали вскоре (≤ 30 с) после подъёма на этот уровень — в следующий раз подниматься на него дольше
       if (this.level === this.upTo && this.clock - this.upAt < 30) this.hold[this.level] = Math.min(UP_HOLD_MAX, this.hold[this.level] * 2);
-      this.set(this.level + 1, `${fps.toFixed(0)} к/с`);
+      this.set(this.level + 1, `${fps.toFixed(0)} к/с при потолке ${winCap}`);
+      if (boost) this.boostDrop = true;
+      this.badRun = 0;
       this.goodT = 0;
       this.cooldown = 2;
-    } else if (fps > target * 1.1) {
+    } else if (ratio > UP_RATIO) {
       // вверх — только после ровной хорошей частоты (10 с; на уровень, где уже тормозило, — дольше) и не выше потолка
       this.goodT += 2;
       const up = this.level - 1;
       if (up >= this.ceiling && this.goodT >= this.hold[up]) {
-        this.set(up, `${fps.toFixed(0)} к/с ровно ${this.goodT} с`);
+        this.set(up, `${fps.toFixed(0)} к/с при потолке ${winCap} ровно ${this.goodT} с`);
         this.upTo = up;
         this.upAt = this.clock;
         this.goodT = 0;
