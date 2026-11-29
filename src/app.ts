@@ -64,7 +64,7 @@ import { track } from './analytics';
 import { startCardPaint, type CardPaint } from './card/paint';
 import { paintBlocked } from './card/paintPlan';
 import type { TomUiCtx } from './ui/tomMenu';
-import { NO_SHIFT, fitShift, shiftCss, shiftPoint, unshiftPoint, type ViewShift } from './ui/catalogGroups';
+import { NO_LIN, NO_SHIFT, fitShift, shiftClipMatrix, shiftLin, shiftPoint, stepLin, unshiftPoint, type ShiftLin, type ViewShift } from './ui/catalogGroups';
 import { ZONES } from './home/zones';
 import { OrbitPointers, OrbitView, bindOrbitKeys, bindOrbitWheel, isDesktopView, isTouchDevice, noCardCameraOff, showOrbitHint, type ViewPose } from './input/orbit';
 
@@ -186,7 +186,10 @@ export class App {
     const dev = readDeviceInfo(this.renderer.getContext());
     this.gpu = dev.gpu;
     this.tier = detectTier(dev, navigator.maxTouchPoints ?? 0);
-    this.quality = new AdaptiveQuality(new URLSearchParams(location.search).get('q'), 50, { start: TIER_LEVEL[this.tier.tier], ceiling: this.tier.ceiling });
+    // стенды QA/e2e (scripts/qa/page-prelude.js): уровень зафиксирован (__qaQuality, по умолчанию high) — регулятор по
+    // частоте кадров на программной отрисовке и под ускорением времени (__qaSetK) снижал качество от загрузки машины
+    const qaQ = (window as Window & { __qaQuality?: string }).__qaQuality;
+    this.quality = new AdaptiveQuality(new URLSearchParams(location.search).get('q') ?? (qaQ && qaQ !== 'auto' ? qaQ : null), 50, { start: TIER_LEVEL[this.tier.tier], ceiling: this.tier.ceiling });
     this.renderer.setPixelRatio(Math.min(this.basePr(), this.quality.current.dprCap));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.domElement.className = 'gl';
@@ -877,6 +880,33 @@ export class App {
   /** сдвиг кота из-под листа каталога (transform холста) и тот, по которому сейчас попадаем касанием (на время анимации — старый) */
   shift: ViewShift = NO_SHIFT;
   private hitShift: ViewShift = NO_SHIFT;
+  /** сдвиг кота в проекции: цель и текущий (переход ~0,3 с) */
+  private shiftTo: ShiftLin = { ...NO_LIN };
+  private shiftCur: ShiftLin = { ...NO_LIN };
+  private shiftM = new THREE.Matrix4();
+  private projSave = new THREE.Matrix4();
+  private projInvSave = new THREE.Matrix4();
+  /** кадр 3D со сдвигом кота над листом/панелью: проекция камеры умножается слева на сдвиг экрана, потом — обратно */
+  private renderShifted(dt: number) {
+    const cam = this.stage.camera as THREE.Camera & { projectionMatrix: THREE.Matrix4; projectionMatrixInverse: THREE.Matrix4 };
+    stepLin(this.shiftCur, this.shiftTo, dt);
+    const l = this.shiftCur;
+    if (Math.abs(l.a - 1) < 1e-4 && Math.abs(l.bx) < 0.05 && Math.abs(l.by) < 0.05) {
+      this.renderer.render(this.scene, cam);
+      return;
+    }
+    this.projSave.copy(cam.projectionMatrix);
+    this.projInvSave.copy(cam.projectionMatrixInverse);
+    this.shiftM.fromArray(shiftClipMatrix(l, this.root.clientWidth || innerWidth, this.root.clientHeight || innerHeight));
+    cam.projectionMatrix.premultiply(this.shiftM);
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+    try {
+      this.renderer.render(this.scene, cam);
+    } finally {
+      cam.projectionMatrix.copy(this.projSave);
+      cam.projectionMatrixInverse.copy(this.projInvSave);
+    }
+  }
   private hitShiftTimer = 0;
   private shiftArea: { top: number; bottom: number; left: number; right: number } | null = null;
   private shiftT = 0;
@@ -929,7 +959,8 @@ export class App {
     const prev = this.shift;
     this.shift = v;
     const c = this.renderer.domElement;
-    c.style.transform = shiftCss(v);
+    // сдвиг — в проекции камеры (frame → renderShifted), плавно; холст на месте и целиком (CSS-сдвиг открывал край холста)
+    this.shiftTo = shiftLin(v);
     c.classList.toggle('shifted', v !== NO_SHIFT);
     if (v === NO_SHIFT) {
       // кот плавно возвращается: касание первые 0,35 с ещё попадает по нему там, где он виден
@@ -2043,7 +2074,7 @@ export class App {
     try {
       const empty = !this.stage.root.visible && !this.stage.shadow.visible && !this.awake?.active && this.params.tracker !== 'webxr';
       if (!empty || !this.blankDrawn) {
-        this.renderer.render(this.scene, this.stage.camera);
+        this.renderShifted(dt);
         perf.count('render');
       }
       this.blankDrawn = empty;

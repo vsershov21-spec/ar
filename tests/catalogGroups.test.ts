@@ -108,3 +108,28 @@ describe('десктоп-панель: клавиши и включение', ()
     expect(testTabAllowed('?desktop', '', true)).toBe(true);
   });
 });
+
+describe('сдвиг кота в проекции камеры (обрезка справа над панелью онборда, 360×800)', () => {
+  it('матрица сдвига в пространстве отсечения переводит экранную точку туда же, куда shiftPoint', async () => {
+    const THREE = await import('three');
+    const { shiftLin, shiftClipMatrix, stepLin, NO_LIN } = await import('../src/ui/catalogGroups');
+    const W = 360, H = 800;
+    const v = fitShift({ top: 80, bottom: 520, cx: 230, half: 171 }, { top: 0, bottom: 540, left: 0, right: 360 }, 8);
+    expect(v).not.toBe(NO_SHIFT);
+    const m = new THREE.Matrix4().fromArray(shiftClipMatrix(shiftLin(v), W, H));
+    for (const [x, y] of [[0, 0], [230, 80], [359, 520], [100, 700]]) {
+      // экран → NDC (w = 2 — проверка однородной координаты)
+      const c = new THREE.Vector4(((2 * x) / W - 1) * 2, (1 - (2 * y) / H) * 2, 0.3, 2).applyMatrix4(m);
+      const sx = ((c.x / c.w + 1) / 2) * W, sy = ((1 - c.y / c.w) / 2) * H;
+      const want = shiftPoint(v, x, y);
+      expect(sx).toBeCloseTo(want.x, 3);
+      expect(sy).toBeCloseTo(want.y, 3);
+    }
+    // плавный переход: дошёл до цели и стал ровно ею
+    const cur = { ...NO_LIN }, to = shiftLin(v);
+    let n = 0;
+    while (!stepLin(cur, to, 1 / 60) && n < 600) n++;
+    expect(n).toBeLessThan(120);
+    expect(cur).toEqual(to);
+  });
+});

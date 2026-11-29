@@ -143,7 +143,7 @@ function safe(): Storage | null {
 
 /**
  * Сдвиг кота, чтобы лист/панель его не закрывали: прямоугольник кота (без сдвига) и свободная область → смещение и масштаб.
- * Масштаб — вокруг макушки (cx, top); применяется transform холста (app.ts) и обратным преобразованием в попадании по коту.
+ * Масштаб — вокруг макушки (cx, top); применяется в проекции камеры (app.ts renderShifted, shiftClipMatrix) и обратным преобразованием в попадании по коту.
  */
 export interface ViewShift {
   dx: number;
@@ -183,6 +183,36 @@ export function unshiftPoint(v: ViewShift, x: number, y: number): { x: number; y
 /** точка без сдвига → экранная (якоря эффектов, пузырь) */
 export function shiftPoint(v: ViewShift, x: number, y: number): { x: number; y: number } {
   return { x: v.ox + (x - v.ox) * v.s + v.dx, y: v.oy + (y - v.oy) * v.s + v.dy };
+}
+/** сдвиг как линейное отображение экрана: x' = a·x + bx, y' = a·y + by (плавный переход — интерполяцией a, bx, by) */
+export interface ShiftLin {
+  a: number;
+  bx: number;
+  by: number;
+}
+export const NO_LIN: ShiftLin = { a: 1, bx: 0, by: 0 };
+export function shiftLin(v: ViewShift): ShiftLin {
+  return { a: v.s, bx: v.dx + v.ox * (1 - v.s), by: v.dy + v.oy * (1 - v.s) };
+}
+/** шаг перехода к цели за время tau (с): экспоненциально, без рывка; true — дошли */
+export function stepLin(cur: ShiftLin, to: ShiftLin, dt: number, tau = 0.09): boolean {
+  const k = 1 - Math.exp(-Math.max(0, dt) / tau);
+  cur.a += (to.a - cur.a) * k;
+  cur.bx += (to.bx - cur.bx) * k;
+  cur.by += (to.by - cur.by) * k;
+  const done = Math.abs(to.a - cur.a) < 1e-4 && Math.abs(to.bx - cur.bx) < 0.05 && Math.abs(to.by - cur.by) < 0.05;
+  if (done) Object.assign(cur, to);
+  return done;
+}
+/**
+ * Сдвиг кота в проекции камеры (а не CSS-transform холста): элементы матрицы (по столбцам, как THREE.Matrix4.elements)
+ * для умножения слева на projectionMatrix — экран w×h px. Холст при этом на месте и целиком: раньше сдвинутый CSS
+ * холст открывал свой край, и часть кота, бывшая за краем экрана, обрезалась вертикальной линией (онборд, 360×800).
+ */
+export function shiftClipMatrix(l: ShiftLin, w: number, h: number): number[] {
+  const tx = l.a - 1 + (2 * l.bx) / Math.max(1, w);
+  const ty = 1 - l.a - (2 * l.by) / Math.max(1, h);
+  return [l.a, 0, 0, 0, 0, l.a, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1];
 }
 /** CSS transform холста: translate(dx,dy) · scale(s) вокруг (ox, oy) */
 export function shiftCss(v: ViewShift): string {
