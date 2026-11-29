@@ -55,6 +55,7 @@ import { BackgroundPause, FrameGuard, GlWatch, isIOS, retryAsync } from './boot/
 import { errInfo, type ErrorInfo } from './boot/errors';
 import { hideBootLoader, showFatal } from './boot/fatal';
 import { withTimeout } from './core/net';
+import { showCameraError } from './tracker/camera';
 
 /** кот выглядывает из нижней плашки поиска карты */
 const PEEK: Record<string, string> = { hooligan: 'video/sprites/hooligan/turn_front.webp', kind: 'video/sprites/kind/turn_front.webp', glitter: 'video/sprites/glitter/pose_wave.webp' };
@@ -1897,7 +1898,9 @@ export class App {
       this.earlySearch = null;
       if (search && (await search)) {
         if (this.earlyFoundAt !== null) track('card_landed', { ms: this.earlyFoundAt }, true);
-        if (this.tracker.isTracking) this.director.dispatch({ type: 'card_found' });
+        // AR-09: карта найдена до режиссёра, а сейчас FSM в hold/relocalize (рука закрыла) — hold → locked события «found»
+        // не даёт: без этого кот не появлялся, пока карту не уберут больше чем на 6 с
+        if (this.tracker.isTracking || this.tracker.anchorValid) this.director.dispatch({ type: 'card_found' });
       } else await this.tracker.start();
       openMic();
       this.resize();
@@ -1912,7 +1915,7 @@ export class App {
       }
       openMic();
       this.ui.hideStart();
-      this.ui.error('Камера не включилась', 'Разреши доступ к камере в настройках браузера и попробуй ещё раз.');
+      showCameraError(this.root, e, (t, b) => this.ui.error(t, b)); // текст по виду ошибки, встроенный браузер (AR-11)
     }
   }
 

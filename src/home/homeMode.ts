@@ -25,6 +25,7 @@ import { CAT_ICON } from '../ui/catalogIcons';
 import { feature } from '../config/edition';
 import { BedFlow } from './bedFlow';
 import { track } from '../analytics';
+import { showCameraError } from '../tracker/camera';
 
 export type HomePhase = 'ar' | 'to_home' | 'home' | 'to_ar';
 
@@ -298,7 +299,7 @@ export class HomeMode {
     this.stats.cameraStarts++;
     const started = h.tracker.start().catch((e) => {
       console.error('[home] камера не включилась', e);
-      h.ui.error('Камера не включилась', 'Разреши доступ к камере в настройках браузера и попробуй ещё раз.');
+      showCameraError(h.ui.root, e, (t, b) => h.ui.error(t, b)); // текст по виду ошибки (AR-11)
     });
     void started;
     // спал — просыпается («ой, задремал»), иначе — «вернёмся к карте!»; спит в кровати — спит дальше (дремлет у карты)

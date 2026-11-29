@@ -24,6 +24,7 @@
  * Чистая функция без DOM: тест tests/quick.test.ts (тексты, режимы согласия, ограничения камеры как у трекера).
  */
 import { CONSENT_TEXT, PRIVACY_DRAFT_NOTE, PRIVACY_SHEET, hasPolicyUrl, type ConsentMode } from '../config/consent';
+import { CAMERA_ERROR_NAMES, CAMERA_TEXTS, IN_APP_RULES } from '../tracker/camera';
 
 export const QUICK_TEXT = {
   title: 'Кто-то живёт в&nbsp;твоей карте…',
@@ -325,7 +326,16 @@ cta.addEventListener('click',function(){if(Q.tapped||sheetOpen()||Q.failed)retur
  Q.tapped=true;ev('cta_tap',{early:Q.ready?0:1});go(false)});
 var den=el.querySelector('.q-denied'),again=el.querySelector('.q-again');
 Q.nd=0;
+var CEN=${JSON.stringify(CAMERA_ERROR_NAMES)},CET=${JSON.stringify(CAMERA_TEXTS)},IAR=${JSON.stringify(IN_APP_RULES)};
+function ckind(e){if(window.isSecureContext===false)return'insecure';var m=String(e&&e.message||'');if(m.indexOf('no-getusermedia')>=0)return'unsupported';if(m.indexOf('camera-timeout')>=0)return'timeout';return CEN[e&&e.name]||'unknown'}
+function inapp(){if(window.TelegramWebviewProxy||window.TelegramWebview)return true;var u=navigator.userAgent||'';for(var i=0;i<IAR.length;i++)if(new RegExp(IAR[i][1],'i').test(u))return true;return false}
+var cpy=el.querySelector('[data-q="copy"]');
+cpy.addEventListener('click',function(){var h=location.href,d=function(ok){cpy.textContent=ok?'Ссылка скопирована — вставь её в Safari или Chrome':h};
+ try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(h).then(function(){d(true)},function(){d(false)});return}}catch(e){}d(false)});
 Q.denied=function(e,second){if(Q.failed)return;busy(false);el.classList.remove('q-open');den.classList.remove('hidden');Q.nd++;if(second||Q.nd>1)again.classList.remove('hidden');
+ var k=ckind(e),ia=inapp()&&k!=='busy'&&k!=='notfound',tx=CET[ia?'inapp':k]||CET.unknown;Q.camKind=ia?'inapp':k;
+ den.querySelector('h2').textContent=tx.title;den.querySelector('h2+p').textContent=tx.body;
+ el.querySelector('.q-hows').classList.toggle('hidden',ia||(k!=='denied'&&k!=='unknown'));cpy.classList.toggle('hidden',!ia);
  var ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  el.querySelector(ios?'.q-how-a':'.q-how-i').classList.add('q-later');var w=el.querySelector('.q-hows');var l=w.querySelector('.q-later');if(l)w.appendChild(l)};
 el.querySelector('[data-q="retry"]').addEventListener('click',function(){den.classList.add('hidden');ev('camera_retry');go(true)});
@@ -396,6 +406,7 @@ export function quickSplash(o: SplashOptions): string {
         <div class="q-how q-how-i"><h3>iPhone (Safari)</h3><ol><li>Нажми <b>«аА»</b> слева в адресной строке.</li><li><b>«Настройки веб-сайта»</b> → <b>«Камера»</b> → <b>«Разрешить»</b>.</li><li>Или: Настройки iPhone → Safari → Камера → «Спросить».</li></ol></div>
         <div class="q-how q-how-a"><h3>Android (Chrome)</h3><ol><li>Нажми значок слева от адреса сайта.</li><li><b>«Разрешения»</b> → <b>«Камера»</b> → <b>«Разрешить»</b>.</li></ol></div>
       </div>
+      <button class="q-btn q-ghost q-copy hidden" type="button" data-q="copy">Скопировать ссылку</button>
       <button class="q-btn" type="button" data-q="retry">${t.retry}</button>
       <div class="q-again hidden"><p class="q-note">Окошко не появилось? Включи камеру в настройках (см. выше) и обнови страницу.</p><button class="q-btn q-ghost" type="button" data-q="reload">${t.reload}</button></div>
     </div>
