@@ -27,7 +27,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { openStore, DEVICE_RE, deviceCode, stripName, stripDocNames } from './store.mjs';
+import { openStore, DEVICE_RE, deviceCode, stripName, stripDocNames, isNameKey } from './store.mjs';
 
 export const LIMITS = {
   dataBytes: 16 * 1024,
@@ -166,7 +166,7 @@ export async function createProgressServer(opts = {}) {
     const data = { ...stripDocNames(doc)[0].data };
     for (const [k, v] of Object.entries(patch)) {
       if (!KEY_RE.test(k)) throw new HttpError(400, 'bad key');
-      if (v === null) delete data[k];
+      if (v === null || isNameKey(k)) delete data[k];
       else if (typeof v === 'string') data[k] = stripName(v);
       else throw new HttpError(400, 'value: string or null');
     }

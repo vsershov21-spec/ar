@@ -19,6 +19,11 @@ import crypto from 'node:crypto';
  * Тот же список полей вырезает клиент (src/progress/sync.ts stripName); здесь — на случай старого клиента.
  */
 const NAME_FIELD = /name|имя/i;
+/**
+ * Ключ прогресса сам похож на имя («sber-ar-cat:childName», «ar.name»): значение (часто строка, не JSON) не храним
+ * целиком (OPS-21, как клиент src/progress/sync.ts isNameKey). Префикс ключа (sber-ar-cat:, ar.) не проверяем.
+ */
+export const isNameKey = (k) => NAME_FIELD.test(String(k).replace(/^(lab:|pilot:)?sber-ar-cat:/, '').replace(/^(lab:|pilot:)?ar\./, ''));
 export function stripName(v) {
   if (typeof v !== 'string') return v;
   let o;
@@ -30,7 +35,9 @@ export function stripName(v) {
   if (!o || typeof o !== 'object') return v;
   let changed = false;
   const walk = (x, depth) => {
-    if (!x || typeof x !== 'object' || depth > 4) return x;
+    if (!x || typeof x !== 'object') return x;
+    // слишком глубоко (так не пишут) — остаток не храним вовсе, а не «как есть» (OPS-21)
+    if (depth > 32) return (changed = true), null;
     if (Array.isArray(x)) return x.map((y) => walk(y, depth + 1));
     const out = {};
     for (const [k, val] of Object.entries(x)) {
@@ -52,6 +59,10 @@ export function stripDocNames(doc) {
   let changed = false;
   const data = {};
   for (const [k, v] of Object.entries(doc.data)) {
+    if (isNameKey(k)) {
+      changed = true;
+      continue;
+    }
     const c = stripName(v);
     if (c !== v) changed = true;
     data[k] = c;

@@ -3,8 +3,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/vsershov21-spec/ar/main/scripts/deploy/voice-headers.sh | bash
 #   H=https://ar.vershov.com P=kind N=5 bash scripts/deploy/voice-headers.sh     # кот (kind — Добряк), сколько mp3
 #   ALL=1 bash scripts/deploy/voice-headers.sh                                   # + HEAD на каждый mp3 манифеста
-#   bash scripts/deploy/voice-headers.sh names=227      # имена: ждать (до 25 мин), пока в манифесте сайта у каждого кота
-#                                                       # ≥227 слотов имени, затем HEAD на все mp3 имён + 2–3 образца целиком
+#   (режима names= больше нет: имя ребёнка не озвучивается и не запрашивается с сервера, OPS-03 — наоборот, проверяем,
+#   что в манифесте нет ни одного слота имени)
 #   bash scripts/deploy/voice-headers.sh events=onb_,pick_:45   # реплики событий с этими префиксами: ждать (до 25 мин),
 #                                                       # пока в манифесте их ≥45 (у трёх котов), HEAD на все + образец целиком
 # Что проверяет (iPhone 22.11: «звук зависал и не грузился»):
@@ -16,6 +16,8 @@
 set -u
 H=${H:-https://ar.vershov.com}
 P=${P:-kind}
+# VP — где озвучка: /mvp/voice (пилот, свой снимок ассетов, OPS-01) или VP=/voice (корень и lab)
+VP=${VP:-/mvp/voice}
 N=${N:-5}
 AE='Accept-Encoding: gzip, deflate, br, zstd'
 UA='User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
@@ -24,15 +26,13 @@ hdr() { tr -d '\r' | awk -F': ' -v k="$1" 'tolower($1)==k{print $2}' | head -1; 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 echo "=== озвучка $H (кот $P) ==="
-# режим names=<N> (аргумент — так его можно задать задачей ar-auto, где env ограничен)
-NAMES_N=""; for a in "$@"; do case "$a" in names=[0-9]*) NAMES_N=${a#names=} ;; esac; done
 # режим events=<префикс,префикс>:<N> — новые реплики событий (онборды onb_*, лист выбора pick_*, 26.11)
 EV_ARG=""; for a in "$@"; do case "$a" in events=*:[0-9]*) EV_ARG=${a#events=} ;; esac; done
 if [ -n "$EV_ARG" ]; then
   EV_N=${EV_ARG##*:}; EV_RE=$(printf '%s' "${EV_ARG%:*}" | tr -cd 'a-z0-9_,' | sed 's/,/|/g')
   [ -n "$EV_RE" ] || { echo "events=: пустой список префиксов"; exit 1; }
   for i in $(seq 1 25); do
-    curl -s -o "$T/man.json" -H "$AE" -H "$UA" --compressed "$H/voice/el/manifest.json"
+    curl -s -o "$T/man.json" -H "$AE" -H "$UA" --compressed "$H$VP/el/manifest.json"
     FILES=$(grep -oE "\"f\":\"el/[a-z]+/[a-z]+\.($EV_RE)[a-z0-9_]*\.[0-9]+\.[0-9a-f]+\.mp3\"" "$T/man.json" | cut -d'"' -f4 | sort -u)
     c=$(printf '%s\n' $FILES | grep -c . || true)
     per=""; for p in hooligan kind glitter; do per="$per $p=$(printf '%s\n' $FILES | grep -c "^el/$p/" || true)"; done
@@ -42,48 +42,23 @@ if [ -n "$EV_ARG" ]; then
     sleep 60
   done
   printf '%s\n' $FILES | sed 's/^/  /'
-  miss=$(printf '%s\n' $FILES | xargs -P 8 -I{} bash -c 'c=$(curl -s -o /dev/null -I -w "%{http_code}" "$0/voice/{}"); [ "$c" = 200 ] || echo "$c {}"' "$H")
+  miss=$(printf '%s\n' $FILES | xargs -P 8 -I{} bash -c 'c=$(curl -s -o /dev/null -I -w "%{http_code}" "$0{}"); [ "$c" = 200 ] || echo "$c {}"' "$H$VP/")
   [ -z "$miss" ] && echo "HEAD: все 200" || { echo "ПЛОХО: не отвечают:"; printf '%s\n' "$miss" | head -10; bad=1; }
   for f in $(printf '%s\n' $FILES | grep -E '/(kind|hooligan|glitter)\.(onb_samokat_hello|pick_intro)\.' | head -6); do
-    code=$(curl -s -o "$T/a.mp3" -D "$T/a.h" -H "$UA" -w '%{http_code}' "$H/voice/$f")
+    code=$(curl -s -o "$T/a.mp3" -D "$T/a.h" -H "$UA" -w '%{http_code}' "$H$VP/$f")
     echo "$f: $code $(hdr content-type < "$T/a.h") $(wc -c < "$T/a.mp3") б magic=$(head -c 3 "$T/a.mp3" | od -An -tx1 | tr -d ' \n')"
     [ "$code" = 200 ] || bad=1
   done
   [ "$bad" = 1 ] && { echo "ИТОГ: ПЛОХО"; exit 1; }
   echo "ИТОГ: OK (реплики в манифесте и отдаются)"; exit 0
 fi
-if [ -n "$NAMES_N" ]; then
-  # кириллица в пути — percent-encoding, как шлёт браузер
-  urlenc() { local LC_ALL=C s="$1" o="" c i; for ((i = 0; i < ${#s}; i++)); do c=${s:i:1}; case "$c" in [A-Za-z0-9./_~-]) o+=$c ;; *) o+=$(printf '%%%02X' "'$c") ;; esac; done; printf '%s' "$o"; }
-  export -f urlenc
-  for i in $(seq 1 25); do
-    curl -s -o "$T/man.json" -H "$AE" -H "$UA" --compressed "$H/voice/el/manifest.json"
-    ok=1; line=""
-    for p in hooligan kind glitter; do
-      c=$(grep -o "\"f\":\"el/$p/$p\.slot\.name\.[^\"]*\.mp3\"" "$T/man.json" | sort -u | grep -c . || true)
-      line="$line $p=$c"; [ "$c" -ge "$NAMES_N" ] || ok=0
-    done
-    echo "попытка $i: слотов имени в манифесте:$line (ждём ≥ $NAMES_N)"
-    [ "$ok" = 1 ] && break
-    [ "$i" = 25 ] && { echo "ИТОГ: ПЛОХО (новые имена не попали в манифест сайта — пересборка не прошла?)"; exit 1; }
-    sleep 60
-  done
-  FILES=$(grep -o '"f":"el/[a-z]*/[a-z]*\.slot\.name\.[^"]*\.mp3"' "$T/man.json" | cut -d'"' -f4 | sort -u)
-  echo "--- HEAD на все $(printf '%s\n' "$FILES" | grep -c .) mp3 имён ---"
-  miss=$(printf '%s\n' $FILES | xargs -P 8 -I{} bash -c 'c=$(curl -s -o /dev/null -I -w "%{http_code}" "$0/voice/$(urlenc "{}")"); [ "$c" = 200 ] || echo "$c {}"' "$H")
-  [ -z "$miss" ] && echo "  все 200" || { echo "  ПЛОХО: не отвечают:"; printf '%s\n' "$miss" | head -10; bad=1; }
-  for f in $(printf '%s\n' $FILES | grep -E 'kind\.slot\.name\.Александра\.|hooligan\.slot\.name\.Тихон\.|glitter\.slot\.name\.Слава\.'); do
-    code=$(curl -s -o "$T/a.mp3" -D "$T/a.h" -H "$UA" -w '%{http_code}' "$H/voice/$(urlenc "$f")")
-    echo "$f: $code $(hdr content-type < "$T/a.h") $(wc -c < "$T/a.mp3") б magic=$(head -c 3 "$T/a.mp3" | od -An -tx1 | tr -d ' \n')"
-    [ "$code" = 200 ] || bad=1
-  done
-  [ "$bad" = 1 ] && { echo "ИТОГ: ПЛОХО"; exit 1; }
-  echo "ИТОГ: OK (имена в манифесте и отдаются)"; exit 0
-fi
-code=$(curl -s -o "$T/man.json" -D "$T/man.h" -H "$AE" -H "$UA" --compressed -w '%{http_code}' "$H/voice/el/manifest.json")
+code=$(curl -s -o "$T/man.json" -D "$T/man.h" -H "$AE" -H "$UA" --compressed -w '%{http_code}' "$H$VP/el/manifest.json")
 ct=$(hdr content-type < "$T/man.h"); cc=$(hdr cache-control < "$T/man.h"); ce=$(hdr content-encoding < "$T/man.h")
 echo "manifest: $code  type=$ct  encoding=${ce:-нет}  cache=${cc:-нет}  $(wc -c < "$T/man.json") байт"
 [ "$code" = 200 ] && printf '%s' "$ct" | grep -qi json || { echo "  ПЛОХО: манифест не отдаётся как JSON"; exit 1; }
+# OPS-03: имя ребёнка не озвучивается — в манифесте не должно быть слотов имени (их адрес содержал бы имя)
+SN=$(grep -o '\.slot\.name\.' "$T/man.json" | grep -c . || true)
+[ "$SN" = 0 ] && echo "слотов имени в манифесте: 0" || { echo "  ПЛОХО: в манифесте $SN слотов имени (pull-server-voice должен их выбрасывать, OPS-03)"; bad=1; }
 printf '%s' "$cc" | grep -qi 'no-cache\|no-store\|max-age=0' || { echo "  ВНИМАНИЕ: у манифеста нет no-cache (приложение всё равно спрашивает с cache:no-cache, но прокси/CDN могут держать старый)"; warn=1; }
 
 FILES=$(grep -o '"f":"el/[^"]*\.mp3"' "$T/man.json" | cut -d'"' -f4)
@@ -92,7 +67,7 @@ SAMPLE=$(printf '%s\n' "$FILES" | grep "^el/$P/" | head -n "$N")
 [ -n "$SAMPLE" ] || SAMPLE=$(printf '%s\n' "$FILES" | head -n "$N")
 echo "в манифесте mp3: $TOTAL; проверяю $(printf '%s\n' "$SAMPLE" | grep -c .)"
 for f in $SAMPLE; do
-  u="$H/voice/$f"
+  u="$H$VP/$f"
   code=$(curl -s -o "$T/a.mp3" -D "$T/a.h" -H "$AE" -H "$UA" -w '%{http_code}' "$u")
   ct=$(hdr content-type < "$T/a.h"); ce=$(hdr content-encoding < "$T/a.h"); cl=$(hdr content-length < "$T/a.h"); cc=$(hdr cache-control < "$T/a.h")
   got=$(wc -c < "$T/a.mp3"); magic=$(head -c 3 "$T/a.mp3" | od -An -tx1 | tr -d ' \n')
@@ -109,7 +84,7 @@ done
 
 if [ "${ALL:-0}" = 1 ]; then
   echo "--- HEAD на все $TOTAL mp3 ---"
-  miss=$(printf '%s\n' $FILES | xargs -P 8 -I{} sh -c 'c=$(curl -s -o /dev/null -I -w "%{http_code}" "$0/voice/{}"); [ "$c" = 200 ] || echo "$c {}"' "$H")
+  miss=$(printf '%s\n' $FILES | xargs -P 8 -I{} sh -c 'c=$(curl -s -o /dev/null -I -w "%{http_code}" "$0{}"); [ "$c" = 200 ] || echo "$c {}"' "$H$VP/")
   if [ -n "$miss" ]; then echo "  ПЛОХО: не отвечают $(printf '%s\n' "$miss" | grep -c .):"; printf '%s\n' "$miss" | head -10; bad=1; else echo "  все 200"; fi
 fi
 if [ "$bad" = 1 ]; then echo "ИТОГ: ПЛОХО"; exit 1; fi

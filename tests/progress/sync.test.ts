@@ -249,4 +249,13 @@ describe('id устройства', () => {
     expect(getDeviceId(new MemStorage(), { cookie: '' })).not.toBe(id);
     expect(isDeviceId(newUuid((b) => b.fill(7)))).toBe(true);
   });
+  it('OPS-03: cookie id устройства — только Path=/api/, старый на весь сайт удаляется', () => {
+    const writes: string[] = [];
+    const id = newUuid();
+    const jar = { get cookie() { return 'ar_device=' + id; }, set cookie(v: string) { writes.push(v); } };
+    expect(getDeviceId(new MemStorage(), jar)).toBe(id); // восстановили из старого cookie
+    expect(writes[0]).toMatch(/^ar_device=; Max-Age=0; Path=\/;/);
+    expect(writes[1]).toMatch(new RegExp(`^ar_device=${id}; Max-Age=\\d+; Path=/api/;`));
+    expect(writes.some((w) => /Path=\/;/.test(w) && w.includes(id))).toBe(false);
+  });
 });

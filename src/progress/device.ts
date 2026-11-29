@@ -1,7 +1,10 @@
 /**
  * Признак устройства для серверного прогресса: случайный UUID v4 при первом запуске.
  * Хранится в localStorage (`ar.device`) и дублируется в cookie (`ar_device`, ~400 дней) — если одно из двух очистили,
- * восстанавливаем из другого. Никакого фингерпринтинга браузера (модель, экран, шрифты и т. п. не используются):
+ * восстанавливаем из другого. С 30.11 (OPS-03) cookie живёт только на `Path=/api/`: с запросами ассетов (озвучка, модели)
+ * id устройства больше не уходит; прежний cookie `Path=/` читается один раз (восстановление) и удаляется. Страница
+ * cookie `/api/` не видит, поэтому восстановление id из cookie после очистки localStorage — только из старого cookie.
+ * Никакого фингерпринтинга браузера (модель, экран, шрифты и т. п. не используются):
  * очистили и то и другое — это новое устройство.
  */
 import { STORAGE_PREFIX } from '../config/edition';
@@ -45,7 +48,9 @@ function writeCookie(jar: CookieJar | null, id: string) {
   try {
     if (!jar) return;
     const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
-    jar.cookie = `${COOKIE}=${id}; Max-Age=34560000; Path=/; SameSite=Lax${secure}`;
+    // прежний cookie на весь сайт — прочь (уходил с каждым запросом ассетов), новый — только для API
+    jar.cookie = `${COOKIE}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
+    jar.cookie = `${COOKIE}=${id}; Max-Age=34560000; Path=/api/; SameSite=Lax${secure}`;
   } catch {
     /* cookie запрещены */
   }
@@ -71,7 +76,7 @@ export function getDeviceId(
       /* ignore */
     }
   }
-  if (ck !== id) writeCookie(jar, id);
+  writeCookie(jar, id); // всегда: перенос со старого Path=/ на Path=/api/
   return id;
 }
 

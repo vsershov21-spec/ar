@@ -120,7 +120,9 @@ async function browser() {
       // ждём режиссёра (диалоги загружены) — не дольше 25 с
       await page.waitForFunction(() => !!(window).__app?.director, { timeout: 25000 }).catch(() => {});
       await new Promise((r) => setTimeout(r, 2500));
-      return page.evaluate(() => {
+      // cookie id устройства — только для /api/ (OPS-03): со страницы его не видно, браузер шлёт его только в API
+      const api = (await page.cookies(base + '/api/progress/x')).filter((c) => /ar_device$/.test(c.name)).map((c) => `${c.name}@${c.path}`);
+      return page.evaluate((api) => {
         const w = window;
         const dl = w.__app?.director?.cfg?.dialogs;
         return {
@@ -134,8 +136,9 @@ async function browser() {
           device: w.__progress?.device ?? null,
           rawKeys: Object.keys(localStorage),
           cookie: document.cookie,
+          api,
         };
-      });
+      }, api);
     };
     const assetReq = (list) => list.filter((r) => /\/(models|voice|sounds|video|targets|stickers|personas)\//.test(new URL(r.url).pathname));
     // озвучки нет в сборке без /srv/ar-extra (ноутбук, CI) — её 404 не ошибка (так же и в mvp)
@@ -171,7 +174,8 @@ async function browser() {
     const labOwn = l.rawKeys.filter((k) => /^(lab:)?(ar\.|sber-ar-cat)/.test(k));
     ok(l.rawKeys.includes('lab:ar.device') && l.rawKeys.includes('ar.device'), 'lab: свой id устройства (lab:ar.device рядом с ar.device mvp)');
     ok(labOwn.every((k) => k.startsWith('lab:') || m.rawKeys.includes(k) || mt.rawKeys.includes(k) || mt2.rawKeys.includes(k)), 'lab: новые ключи — только с префиксом lab:');
-    ok(/(^|; )lab_ar_device=/.test(l.cookie) && /(^|; )ar_device=/.test(l.cookie), 'cookie: ar_device (mvp) и lab_ar_device (lab)');
+    ok(l.api.includes('lab_ar_device@/api/') && m.api.includes('ar_device@/api/'), `cookie: ar_device (mvp) и lab_ar_device (lab) — Path=/api/ (${[...m.api, ...l.api].join(', ')})`);
+    ok(!/ar_device=/.test(l.cookie + m.cookie), 'cookie id устройства не виден странице и не уходит с ассетами (Path=/api/)');
     ok(l.device !== m.device, 'id устройства lab ≠ mvp');
     const deep = await open('/lab/some/deep/link');
     ok(deep.edition === 'lab', 'SPA-фолбэк /lab/* → /lab/index.html');
@@ -194,7 +198,7 @@ async function browser() {
     ok(pl2.analytics, 'pilot: аналитика включена');
     ok(pl2.rawKeys.includes('pilot:ar.device'), 'pilot: свой id устройства (pilot:ar.device)');
     ok(pl2.rawKeys.filter((k) => /^(pilot:|lab:)?(ar\.|sber-ar-cat)/.test(k)).every((k) => k.startsWith('pilot:') || m.rawKeys.includes(k) || l.rawKeys.includes(k) || mt.rawKeys.includes(k) || mt2.rawKeys.includes(k)), 'pilot: новые ключи — только с префиксом pilot:');
-    ok(/(^|; )pilot_ar_device=/.test(pl2.cookie), 'cookie: pilot_ar_device');
+    ok(pl2.api.includes('pilot_ar_device@/api/') && !/ar_device=/.test(pl2.cookie), `cookie: pilot_ar_device только Path=/api/ (${pl2.api.join(', ')})`);
     ok(pl2.device !== m.device && pl2.device !== l.device, 'id устройства pilot ≠ mvp, lab');
     ok(!m.analytics, 'mvp: аналитики нет');
     const pdeep = await open('/mvp/some/deep/link');

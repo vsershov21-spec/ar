@@ -198,4 +198,32 @@ describe('progress server: имя ребёнка', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it('OPS-21: ключ, похожий на имя (строкой), не хранится; вложенность без предела глубины', async () => {
+    const { stripName, isNameKey } = await import('../../server/progress/store.mjs');
+    expect(isNameKey('sber-ar-cat:childName')).toBe(true);
+    expect(isNameKey('pilot:sber-ar-cat:name')).toBe(true);
+    expect(isNameKey('ar.name')).toBe(true);
+    expect(isNameKey('sber-ar-cat:v1')).toBe(false);
+    let deep: unknown = { name: 'Маша' };
+    for (let i = 0; i < 10; i++) deep = { a: deep };
+    expect(stripName(JSON.stringify(deep))).not.toMatch(/Маша/);
+    let deeper: unknown = { x: 'Маша' };
+    for (let i = 0; i < 40; i++) deeper = { a: deeper };
+    expect(stripName(JSON.stringify(deeper))).not.toMatch(/Маша/);
+    const dir = mkdtempSync(path.join(tmpdir(), 'progress-namekey-'));
+    const p = await createProgressServer({ dataDir: dir, store: 'file', rate: { ip: 1000, writes: 1000 } });
+    await new Promise<void>((r) => p.server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(p.server.address() as AddressInfo).port}/api/progress/${DEV}`;
+    try {
+      const j = await (await fetch(base, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: { 'sber-ar-cat:childName': 'Маша', 'sber-ar-cat:v1': '{"met":true}' } }) })).json();
+      expect(Object.keys(j.data)).toEqual(['sber-ar-cat:v1']);
+      expect(JSON.stringify(p.store.get(DEV))).not.toMatch(/Маша/);
+      const doc = p.store.get(DEV);
+      p.store.put({ ...doc, data: { ...doc.data, 'sber-ar-cat:childName': 'Маша' } });
+      expect(JSON.stringify(await (await fetch(base)).json())).not.toMatch(/Маша/);
+    } finally {
+      await p.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

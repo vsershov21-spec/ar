@@ -154,3 +154,34 @@ describe('AR_REQUIRE_EXTRA=1: сборка на сервере падает гр
     expect(run('scripts/voice/attach-extra.mjs', { AR_EXTRA_PUBLIC: tmp, AR_REQUIRE_EXTRA: '1' }).status).toBe(1);
   });
 });
+
+describe('OPS-03: слоты имени ребёнка не публикуются', () => {
+  beforeEach(() => (tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'names-'))));
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  it('pull-server-voice выбрасывает kind.slot.name.*, release-smoke падает, если слот всё же в манифесте', () => {
+    const src = path.join(tmp, 'voice-el');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'a.mp3'), 'mp3a');
+    fs.writeFileSync(path.join(src, 'b.mp3'), 'mp3b');
+    fs.writeFileSync(path.join(src, 'manifest.json'), JSON.stringify({ lines: { 'kind.hello': { f: 'a.mp3', persona: 'kind' }, 'kind.slot.name.Маша': { f: 'b.mp3', persona: 'kind', kind: 'slot', slot: 'name' } } }));
+    const work = path.join(tmp, 'repo');
+    fs.mkdirSync(path.join(work, 'scripts/voice'), { recursive: true });
+    fs.copyFileSync(path.resolve('scripts/voice/pull-server-voice.mjs'), path.join(work, 'scripts/voice/pull-server-voice.mjs'));
+    const r = spawnSync('node', [path.join(work, 'scripts/voice/pull-server-voice.mjs')], { env: { ...process.env, VOICE_EL_DIR: src }, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const man = JSON.parse(fs.readFileSync(path.join(work, 'public/voice/el/manifest.json'), 'utf8'));
+    expect(Object.keys(man.lines)).toEqual(['kind.hello']);
+    expect(JSON.stringify(man) + fs.readdirSync(path.join(work, 'public/voice/el/kind')).join()).not.toMatch(/Маша|slot\.name/);
+    // сборка, в которую слот всё-таки попал — не выкатывается
+    tmp = path.join(tmp, 'dist');
+    fs.mkdirSync(tmp);
+    const d = dist({ voice: 3 });
+    const vm = path.join(d, 'voice/el/manifest.json');
+    const m = JSON.parse(fs.readFileSync(vm, 'utf8'));
+    m.lines['kind.slot.name.Маша'] = { f: 'el/kind/kind.l0.aaaa.mp3' };
+    fs.writeFileSync(vm, JSON.stringify(m));
+    pilotAssets(d);
+    expect(smoke(d).fails.join('\n')).toMatch(/слотов имени/);
+    tmp = path.dirname(tmp);
+  });
+});

@@ -107,6 +107,9 @@ export function smoke(dist, { sha = '', requireExtra = false, minVoice = 200, wr
       voice = lines.length;
       const miss = lines.filter((e) => typeof e?.f !== 'string' || !has(path.join(A, 'voice', e.f)));
       if (miss.length) fail(`озвучка: в манифесте ${miss.length} реплик без файла`);
+      // OPS-03: имя ребёнка не озвучивается — слот имени в манифесте значит, что его адрес (с именем) запросят
+      const names = Object.keys(m.lines ?? {}).filter((id) => /\.slot\.name\./.test(id)).length;
+      if (names) fail(`озвучка: в манифесте ${names} слотов имени ребёнка (адрес файла содержит имя) — pull-server-voice их не публикует`);
     } catch (e) {
       fail(`voice/el/manifest.json не JSON (${e.message})`);
     }
