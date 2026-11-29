@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Проверка трёх редакций после `npm run build` (docs/EDITIONS.md): mvp — dist/, lab — dist/lab/, pilot — dist/mvp/.
 //   статически — dist/ (mvp) и dist/lab/ (lab) есть; lab не дублирует ассеты public/ и модели; html lab — под /lab/;
-//                каждая сжатая модель из карты бандла lab лежит в dist/models/opt (одна копия на обе редакции);
+//                каждая сжатая модель из карты бандла lab лежит в dist/models/…/opt (одна копия на обе редакции);
+//                pilot (dist/mvp) несёт СВОЙ снимок общих ассетов (OPS-01, scripts/build/pilot-assets.mjs) и грузит их из /mvp/;
 //   в браузере — локальный сервер как Caddy (статика dist/, /lab/* → /lab/index.html), headless Chrome:
 //                window.__edition; в mvp параметры выключенных функций вырезаны из адреса (таблица PARAMS) и новых
 //                мини-игр нет в диалогах (games.new); в lab — всё на месте, плашка LAB, ассеты только из корня (без 404),
@@ -39,18 +40,20 @@ ok(refs.length > 0 && refs.every((u) => u.startsWith('/lab/assets/')), `html lab
 const js = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n') : '');
 const labJs = js(path.join(LAB, 'assets'));
 const mvpJs = js(path.join(DIST, 'assets'));
-const optPaths = (s) => [...new Set([...s.matchAll(/models\/(?:props\/)?opt\/[\w.-]+\.glb/g)].map((m) => m[0]))];
+// сжатые модели: models/opt, models/v2/opt (коты пилота), models/props/opt (OPS-23)
+const optPaths = (s) => [...new Set([...s.matchAll(/models\/(?:[\w-]+\/)*opt\/[\w.-]+\.glb/g)].map((m) => m[0]))];
 const labOpt = optPaths(labJs), mvpOpt = optPaths(mvpJs);
 const missing = labOpt.filter((p) => !fs.existsSync(path.join(DIST, p)));
-// pilot: та же схема, что lab — только код, ассеты из корня
-const pDup = SHARED.filter((d) => fs.existsSync(path.join(PILOT, d)));
-ok(!pDup.length, `pilot не копирует общие ассеты (${pDup.join(', ') || 'нет копий'})`);
+// pilot: код + свой снимок общих ассетов корня (OPS-01) — /mvp не зависит от main и /srv/ar-extra после выпуска
+const rootShared = SHARED.filter((d) => fs.existsSync(path.join(DIST, d)));
+const pMiss = rootShared.filter((d) => !fs.existsSync(path.join(PILOT, d)));
+ok(rootShared.length > 0 && !pMiss.length, `pilot несёт свой снимок ассетов (${rootShared.join(', ')})${pMiss.length ? ': нет ' + pMiss.join(', ') : ''}`);
 ok(!fs.existsSync(path.join(PILOT, 'test')), 'pilot без страниц /test');
 const pilotHtml = fs.existsSync(path.join(PILOT, 'index.html')) ? fs.readFileSync(path.join(PILOT, 'index.html'), 'utf8') : '';
 const pRefs = [...pilotHtml.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !u.startsWith('data:'));
 ok(pRefs.length > 0 && pRefs.every((u) => u.startsWith('/mvp/assets/')), `html pilot: js/css под /mvp/assets/ (${pRefs.length})`);
 const pilotOpt = optPaths(js(path.join(PILOT, 'assets')));
-ok(pilotOpt.join() === mvpOpt.join() && pilotOpt.every((p) => fs.existsSync(path.join(DIST, p))), `сжатые модели pilot — те же файлы в dist/models/opt (${pilotOpt.length})`);
+ok(pilotOpt.length > 0 && pilotOpt.join() === mvpOpt.join() && pilotOpt.every((p) => fs.existsSync(path.join(PILOT, p))), `сжатые модели pilot — в его снимке dist/mvp/models/…/opt (${pilotOpt.length})`);
 ok(labOpt.length > 0 || mvpOpt.length === 0, `карта сжатых моделей в lab (${labOpt.length})`);
 ok(!missing.length, `сжатые модели lab — те же файлы в dist/models/opt${missing.length ? ': нет ' + missing.join(', ') : ''}`);
 ok(labOpt.join() === mvpOpt.join(), 'карта сжатых моделей mvp и lab совпадает');
@@ -137,7 +140,7 @@ async function browser() {
     const assetReq = (list) => list.filter((r) => /\/(models|voice|sounds|video|targets|stickers|personas)\//.test(new URL(r.url).pathname));
     // озвучки нет в сборке без /srv/ar-extra (ноутбук, CI) — её 404 не ошибка (так же и в mvp)
     const noVoice = !fs.existsSync(path.join(DIST, 'voice'));
-    const bad = (r) => r.status >= 400 && !(noVoice && /^\/voice\//.test(new URL(r.url).pathname));
+    const bad = (r) => r.status >= 400 && !(noVoice && /^\/(mvp\/)?voice\//.test(new URL(r.url).pathname));
 
     // mvp: параметры выключенных функций — вырезаны
     const m = await open('/?anycard&grab=bitmap&flow=rps&glb=models/x.glb&nocard&debug');
@@ -177,12 +180,15 @@ async function browser() {
     const pl = await open('/mvp/?anycard&grab=bitmap&flow=rps&glb=models/x.glb&nocard&debug&noanalytics');
     const pAssets = assetReq(reqs);
     ok(pl.edition === 'pilot', `/mvp/ → редакция ${pl.edition}`);
-    ok(pl.search === '?debug&noanalytics', `pilot: адрес очищен до «${pl.search}»`);
+    // служебные ?debug/?tracker/?synth/?reset — в пилоте только с явной ?from=test (ревью 30.11, P2)
+    ok(pl.search === '?noanalytics', `pilot: адрес очищен до «${pl.search}» (и ?debug без from=test)`);
     ok(!pl.badge, 'pilot: без плашки LAB');
     ok(!!pl.triggers && !['emo_game', 'rps', 'simon'].some((t) => pl.triggers.includes(t)) && pl.triggers.includes('riddle') && pl.triggers.includes('echo_start'), 'pilot: загадка и повторялка, новых игр нет');
     ok(!pl.analytics, 'pilot: ?noanalytics — аналитика выключена');
-    ok(pAssets.length > 0 && pAssets.every((r) => !new URL(r.url).pathname.startsWith('/mvp/')), 'pilot: ассеты из корня');
+    ok(pAssets.length > 0 && pAssets.every((r) => new URL(r.url).pathname.startsWith('/mvp/')), `pilot: ассеты только из своего снимка /mvp/ (${pAssets.length})${pAssets.filter((r) => !new URL(r.url).pathname.startsWith('/mvp/')).slice(0, 3).map((r) => ' ' + new URL(r.url).pathname).join('')}`);
     ok(!pAssets.some(bad), `pilot: ассеты без 404${pAssets.filter(bad).map((r) => ' ' + r.url).join('')}`);
+    const pdbg = await open('/mvp/?from=test&debug&noanalytics');
+    ok(/debug/.test(pdbg.search), `pilot, ?from=test: служебный ?debug остаётся (${pdbg.search})`);
     const pl2 = await open('/mvp/?from=test&flow=riddle&nocard');
     ok(/flow=riddle/.test(pl2.search) && /nocard/.test(pl2.search), `pilot, ссылка с /test: флоу остаётся (${pl2.search})`);
     ok(pl2.analytics, 'pilot: аналитика включена');

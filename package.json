@@ -4,7 +4,7 @@
   "description": "Веб-AR прототип: кот в детской карте",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/voice/pull-server-voice.mjs && node scripts/build/editions.mjs && node scripts/voice/attach-extra.mjs && node scripts/build/keep-assets.mjs",
+    "build": "node scripts/voice/pull-server-voice.mjs && node scripts/build/editions.mjs && node scripts/voice/attach-extra.mjs && node scripts/build/pilot-assets.mjs && node scripts/build/keep-assets.mjs",
     "check:editions": "node scripts/build/check-editions.mjs",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
@@ -26,7 +26,9 @@
     "qa": "node scripts/qa/run.mjs",
     "e2e:pilot": "node scripts/qa/e2e/run.mjs",
     "e2e:mic": "node scripts/qa/e2e/mic.mjs",
-    "release:promote": "bash scripts/release/promote-release.sh"
+    "release:promote": "bash scripts/release/promote-release.sh",
+    "release:rollback": "bash scripts/release/rollback-release.sh",
+    "release:smoke": "node scripts/build/release-smoke.mjs"
   },
   "keywords": [],
   "author": "",
@@ -56,6 +58,9 @@
     "three": "0.187.0",
     "vosk-browser": "^0.0.8",
     "wawa-lipsync": "^0.0.2"
+  },
+  "engines": {
+    "node": ">=22.5 <23"
   },
   "private": true,
   "type": "module"

@@ -7,6 +7,8 @@
 // (/var/lib/private закрыт), поэтому рабочее место — /srv/ar-extra (создаёт root один раз, см. docs/DEPLOY.md).
 // Нечитаемый файл или папка (например, root:root 600 после генерации под umask 077) — пропуск с предупреждением,
 // остальное копируется: из-за одного файла релиз не должен терять Vosk и озвучку.
+// AR_REQUIRE_EXTRA=1 (сервер, /etc/ar/ar.env, OPS-06): нет папки или хоть один пропуск — код выхода 1 (сборка падает
+// громко; ar-update оставляет прежний /mvp и пишет ВНИМАНИЕ). Без переменной (CI, ноутбук) — как раньше.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,14 +86,23 @@ if (isMain) {
   const candidates = [process.env.AR_EXTRA_PUBLIC, '/srv/ar-extra', '/var/lib/vershov-commander/ar/public-extra'].filter(Boolean);
   const src = candidates.find(readableDir) ?? '';
   const dist = path.join(root, 'dist');
+  const strict = process.env.AR_REQUIRE_EXTRA === '1';
+  let bad = '';
   try {
     if (!src || !fs.existsSync(dist)) {
       if (process.env.CI !== 'true') console.log(`attach-extra: нет папки с озвучкой/моделью (${candidates.join(', ')}) — сборка без них`);
+      if (src === '') bad = `нет читаемой папки (${candidates.join(', ')})`;
     } else {
       const r = attachExtra(src, dist);
       console.log(`attach-extra: ${r.files} файлов, ${(r.bytes / 1048576).toFixed(1)} МБ из ${src}` + (r.skipped.length ? `; пропущено нечитаемых: ${r.skipped.length}` : ''));
+      if (r.skipped.length) bad = `пропущено нечитаемых: ${r.skipped.length} (${r.skipped.slice(0, 3).map((x) => x.path).join(', ')})`;
     }
   } catch (e) {
     console.warn(`attach-extra: пропущено (${e.message})`);
+    bad = e.message;
+  }
+  if (strict && bad) {
+    console.error(`attach-extra: ОШИБКА (AR_REQUIRE_EXTRA=1) — ${bad}`);
+    process.exit(1);
   }
 }

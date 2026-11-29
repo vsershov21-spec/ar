@@ -74,4 +74,38 @@ describe('keep-assets: ассеты прошлых релизов', () => {
     expect(fs.existsSync(path.join(dist, 'assets/c-3.js'))).toBe(true);
     expect(r.bytes).toBeLessThanOrEqual(30);
   });
+
+  it('OPS-07: файлы живого релиза получают метку «сейчас» — окно от смены релиза, а не от его сборки', () => {
+    const pool = path.join(tmp, 'pool');
+    // release собран в 0 ч, его чанк попал в пул; он живой на сайте до 100 ч
+    keepAssets({ dist: build(['mvp/assets/main-OLD.js']), pool, now: 0 });
+    const prev = path.join(tmp, 'rel-live');
+    put(prev, 'mvp/assets/main-OLD.js', 'old');
+    put(prev, 'mvp/index.html', '<old>');
+    // в 100 ч его сменил новый: старый чанк обязан остаться (вкладки открыты), хотя собран 100 ч назад
+    const dist = build(['mvp/assets/main-NEW.js']);
+    keepAssets({ dist, pool, prev, now: 100 * H, windowMs: 48 * H });
+    expect(fs.lstatSync(path.join(dist, 'mvp/assets/main-OLD.js')).isSymbolicLink()).toBe(true);
+    // и через 47 ч после смены — всё ещё
+    const d2 = build(['mvp/assets/main-NEWER.js']);
+    keepAssets({ dist: d2, pool, now: 147 * H, windowMs: 48 * H });
+    expect(fs.existsSync(path.join(d2, 'mvp/assets/main-OLD.js'))).toBe(true);
+  });
+
+  it('OPS-07: сжатые модели models/v2/opt, models/props/opt и снимок /mvp — в пуле', () => {
+    const pool = path.join(tmp, 'pool');
+    keepAssets({ dist: build(['models/v2/opt/kind_v5.aaaaaaaaaa.glb', 'models/props/opt/skate.bbbbbbbbbb.glb', 'mvp/models/v2/opt/kind_v5.aaaaaaaaaa.glb']), pool, now: 0 });
+    const dist = build(['models/v2/opt/kind_v5.cccccccccc.glb']);
+    keepAssets({ dist, pool, now: 1 * H });
+    for (const f of ['models/v2/opt/kind_v5.aaaaaaaaaa.glb', 'models/props/opt/skate.bbbbbbbbbb.glb', 'mvp/models/v2/opt/kind_v5.aaaaaaaaaa.glb']) expect(read(path.join(dist, f)), f).toBe(f);
+  });
+
+  it('битые симлинки окна из старого кэша сборки убираются', () => {
+    const pool = path.join(tmp, 'pool');
+    const dist = build(['mvp/assets/main-X.js']);
+    fs.symlinkSync(path.join(tmp, 'нет-такого'), path.join(dist, 'mvp/assets/gone-1.js'));
+    keepAssets({ dist, pool, now: 0 });
+    expect(fs.existsSync(path.join(dist, 'mvp/assets/gone-1.js'))).toBe(false);
+    expect(() => fs.lstatSync(path.join(dist, 'mvp/assets/gone-1.js'))).toThrow();
+  });
 });

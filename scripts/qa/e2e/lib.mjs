@@ -69,6 +69,12 @@ export function startServer({ dist, pub, cache }) {
       return;
     }
     let f = file(dist, p) || file(pub, p) || optCached(p);
+    // пилот читает ассеты из /mvp/ (свой снимок, scripts/build/pilot-assets.mjs, OPS-01); e2e собирает только pilot —
+    // снимка нет, те же файлы берём из корня dist/ и public/ (как раньше)
+    if (!f && p.startsWith('/mvp/') && path.extname(p)) {
+      const q = p.slice('/mvp'.length);
+      f = file(dist, q) || file(pub, q) || optCached(q);
+    }
     if (!f && p.startsWith('/mvp') && (!path.extname(p) || p.endsWith('/'))) f = file(dist, '/mvp/index.html');
     if (!f) {
       requests.push({ method: req.method, path: req.url, body: '', at: Date.now(), status: 404 });
@@ -403,13 +409,16 @@ export async function longPress(P, x, y, ms = 900) {
   await h.end();
 }
 
-/** запросы к /api/progress/event с номера n: [{name, props, src, device}] */
+/** запросы к /api/progress/event с номера n: [{name, props, src, device}] (пачка { events: [...] } — по событию) */
 export function events(server, from = 0) {
-  return server.requests.slice(from).filter((r) => r.path.startsWith('/api/progress/event') && r.body).map((r) => {
+  return server.requests.slice(from).filter((r) => r.path.startsWith('/api/progress/event') && r.body).flatMap((r) => {
     try {
-      return JSON.parse(r.body);
+      const b = JSON.parse(r.body);
+      if (!Array.isArray(b.events)) return [b];
+      const { events: list, ...common } = b;
+      return list.map((e) => ({ ...common, ...e }));
     } catch {
-      return { bad: r.body };
+      return [{ bad: r.body }];
     }
   });
 }

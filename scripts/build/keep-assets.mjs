@@ -12,13 +12,21 @@
 //   · старше окна — из пула удаляются; пул больше CAP_BYTES — удаляются самые старые.
 //   · Первый запуск (пула ещё нет) — забирает ассеты текущего релиза (/srv/ar/current), чтобы окно работало сразу.
 // Нет пула и текущего релиза (CI, ноутбук, e2e) — ничего не делает. Сборку не роняет.
-//   AR_ASSET_POOL=<папка> — свой пул; AR_PREV_RELEASE=<папка> — прошлый релиз; AR_ASSET_WINDOW_H — окно, часов.
+//   AR_ASSET_POOL=<папка> — свой пул; AR_PREV_RELEASE=<папка> — прошлый релиз; AR_ASSET_WINDOW_H — окно, часов;
+//   --dist <папка> — не dist/ репозитория, а готовый релиз (ar-update, server/ar-update/ar-update.sh).
+// Файлы прошлого (живого) релиза при каждой сборке получают метку «сейчас» (OPS-07): у открытой вкладки 48 ч
+// от момента, когда её релиз сменили, а не от его сборки.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** папки с хэшированными именами (vite: <имя>-<хэш>.<ext>; модели: <имя>.<хэш>.glb) */
-export const KEEP_DIRS = ['assets', 'mvp/assets', 'lab/assets', 'test/assets', 'models/opt'];
+/**
+ * папки с хэшированными именами (vite: <имя>-<хэш>.<ext>; модели: <имя>.<хэш>.glb). Сжатые модели — во всех трёх
+ * местах, где они лежат: models/opt (коты v1, движения), models/v2/opt (коты пилота), models/props/opt (предметы) —
+ * и то же под mvp/ (свой снимок ассетов пилота, scripts/build/pilot-assets.mjs, OPS-01/OPS-07).
+ */
+export const OPT_DIRS = ['models/opt', 'models/v2/opt', 'models/props/opt'];
+export const KEEP_DIRS = ['assets', 'mvp/assets', 'lab/assets', 'test/assets', ...OPT_DIRS, ...OPT_DIRS.map((d) => 'mvp/' + d)];
 export const WINDOW_MS = 48 * 3600_000;
 export const CAP_BYTES = 1024 ** 3;
 const INDEX = '.index.json';
@@ -69,13 +77,16 @@ export function keepAssets({ dist, pool, prev = null, now = Date.now(), windowMs
   }
   const own = new Set(ownFiles(dist));
   let added = 0;
-  // первое заполнение: ассеты прошлого релиза (его «свои» файлы, без симлинков) — вытеснены сейчас
+  // ассеты прошлого (живого до этой секунды) релиза: вытеснены сейчас — окно считается от «сейчас», а не от того,
+  // когда их собрали (OPS-07: release старше 48 ч иначе терял свои чанки у открытых вкладок)
   if (prev && isDir(prev) && path.resolve(prev) !== path.resolve(dist)) {
     for (const rel of ownFiles(prev)) {
-      if (own.has(rel) || idx[rel]) continue;
-      place(path.join(prev, rel), path.join(pool, rel), true);
+      if (own.has(rel)) continue;
+      if (!fs.existsSync(path.join(pool, rel))) {
+        place(path.join(prev, rel), path.join(pool, rel), true);
+        added++;
+      }
       idx[rel] = now;
-      added++;
     }
   }
   // свои файлы новой сборки — в пул (имя с хэшем = содержимое, повтор не копируем), отметка «свой сейчас»
@@ -113,6 +124,16 @@ export function keepAssets({ dist, pool, prev = null, now = Date.now(), windowMs
     delete idx[rel];
     dropped++;
   }
+  // битые симлинки прошлых сборок (кэш release-dist старше пула) — прочь: они дали бы 404 так же, как их отсутствие
+  for (const d of KEEP_DIRS) {
+    const abs = path.join(dist, d);
+    if (!isDir(abs)) continue;
+    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+      if (!e.isSymbolicLink()) continue;
+      const rel = path.posix.join(d, e.name);
+      if (!fs.existsSync(path.join(abs, e.name)) && !idx[rel]) fs.rmSync(path.join(abs, e.name), { force: true });
+    }
+  }
   // чужие файлы окна — симлинками в новую сборку
   let kept = 0;
   for (const rel of Object.keys(idx)) {
@@ -134,7 +155,9 @@ export function keepAssets({ dist, pool, prev = null, now = Date.now(), windowMs
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const dist = path.join(root, 'dist');
+  const a = process.argv.slice(2);
+  // --dist <папка> — собранный релиз целиком (ar-update после сборки корня и /mvp: окно и для /mvp из кэша release)
+  const dist = path.resolve(a.includes('--dist') ? a[a.indexOf('--dist') + 1] : path.join(root, 'dist'));
   const writable = (d) => {
     try {
       fs.accessSync(d, fs.constants.W_OK);
