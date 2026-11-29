@@ -21,7 +21,7 @@
  * Вид прядей — по поколению моделей (character/modelVariant.ts): v2 (по умолчанию) — FUR_V2, v1 (?models=v1) — как на 841b373.
  * LOD (furLod): видимая доля оболочек = качество (src/core/perf.ts, setFurQuality) × энергия (setFurEnergy:
  * calm 0.75, doze 0.5 и без колыхания) × размер кота на экране (мелкий — меньше слоёв); оставшиеся оболочки
- * перераспределяются по той же длине шерсти, силуэт тот же. Карточки при качестве 0 скрыты.
+ * перераспределяются по той же длине шерсти, силуэт тот же. Карточки при качестве 0 и на уровне min скрыты.
  */
 import * as THREE from 'three';
 import { modelsV2 } from './modelVariant';
@@ -69,7 +69,17 @@ const G = {
   time: { value: 0 },
   energy: 1,
   still: false,
+  /** размер кота на экране — «как при обычном pixelRatio»: уровень качества снижает pixelRatio, а слои снимает сам (setFurPxScale) */
+  pxScale: 1,
 };
+
+/**
+ * Уровень качества снизил pixelRatio (src/app.ts applyQuality): размер кота на экране для LOD считаем как при обычном
+ * pixelRatio (k = обычный / текущий), иначе меньший буфер снимал бы слои второй раз — поверх доли уровня. high — k = 1.
+ */
+export function setFurPxScale(k: number) {
+  G.pxScale = k > 0 ? k : 1;
+}
 
 /** энергобюджет (src/core/energy.ts): в «спокойном» и «дрёме» меньше слоёв, в дрёме мех не колышется */
 export function setFurEnergy(mode: string) {
@@ -89,6 +99,8 @@ interface FurLod {
   px: number;
   /** мех включён (?fur≠0) */
   on: boolean;
+  /** пряди-карточки по уровню качества (min — без них) */
+  cardsQ: boolean;
 }
 
 const _v = new THREE.Vector3();
@@ -105,7 +117,7 @@ export function furVisibleCount(n: number, quality: number, energy: number, px: 
 function applyLod(lod: FurLod) {
   const n = lod.shells.length;
   const m = furVisibleCount(n, lod.quality, G.energy, lod.px);
-  if (lod.cards) lod.cards.visible = lod.on && lod.quality > 0;
+  if (lod.cards) lod.cards.visible = lod.on && lod.quality > 0 && lod.cardsQ;
   if (m === lod.visible) return;
   lod.visible = m;
   // видимые — равномерно по длине шерсти (последняя, внешняя, всегда), их h пересчитан под m слоёв
@@ -236,7 +248,7 @@ export function buildFurShells(model: THREE.Object3D, body?: THREE.MeshStandardM
   });
   const n = furLayersFor();
   const cards = cardsSrc as THREE.SkinnedMesh | null;
-  const lod: FurLod = { shells, twins: [], h: [], quality: 1, visible: -1, cards, px: 0, on: n > 0 };
+  const lod: FurLod = { shells, twins: [], h: [], quality: 1, visible: -1, cards, px: 0, on: n > 0, cardsQ: true };
   model.userData.furLod = lod;
   if (cards) setupCards(cards, bodyMat, n > 0);
   const sm = src as THREE.SkinnedMesh | null;
@@ -346,7 +358,7 @@ export function buildFurShells(model: THREE.Object3D, body?: THREE.MeshStandardM
         outer.getWorldScale(_s);
         const hgt = (model.userData.furHeight ?? 1) * Math.max(_s.x, _s.y, _s.z);
         const bh = r.getDrawingBufferSize(_v2).y;
-        lod.px = (hgt / dist / (2 * Math.tan((persp.fov * Math.PI) / 360))) * bh;
+        lod.px = (hgt / dist / (2 * Math.tan((persp.fov * Math.PI) / 360))) * bh * G.pxScale;
       }
       applyLod(lod);
     };
@@ -395,16 +407,17 @@ function setupCards(cards: THREE.SkinnedMesh, bodyMat: THREE.MeshStandardMateria
 }
 
 /**
- * Адаптивное качество (src/core/perf.ts): доля оболочек (1 — все), с энергией и размером на экране — furLod.
- * Без пересборки шейдеров.
+ * Адаптивное качество (src/core/perf.ts): доля оболочек (1 — все), с энергией и размером на экране — furLod;
+ * cards — пряди-карточки (уровень min их прячет). Без пересборки шейдеров.
  */
-export function setFurQuality(root: THREE.Object3D, frac: number) {
+export function setFurQuality(root: THREE.Object3D, frac: number, cards = true) {
   let lod: FurLod | undefined;
   root.traverse((o) => {
     if (!lod && o.userData.furLod) lod = o.userData.furLod as FurLod;
   });
   if (!lod) return;
   lod.quality = frac;
+  lod.cardsQ = cards;
   lod.visible = -1;
   applyLod(lod);
 }

@@ -14,7 +14,7 @@ describe('адаптивное качество', () => {
     const q = new AdaptiveQuality(null);
     run(q, 60, 30);
     expect(q.level).toBe(0);
-    expect(QUALITY_LEVELS[0]).toEqual({ dprCap: 2, fur: 1, trackerHz: 0 });
+    expect(QUALITY_LEVELS[0]).toEqual({ name: 'high', dprCap: 2, fur: 1, cards: true, trackerHz: 0, blur: true, fx: 1 });
   });
 
   it('медленно — снижает по ступеньке с паузой, быстро — возвращает не раньше чем через 10 с', () => {

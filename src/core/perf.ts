@@ -4,11 +4,15 @@
  * PerfMeter — время участков кадра (performance.now), включается ?perf (или window.__perf.enable()).
  * Отчёт: window.__perf.report() — средние/95-й перцентиль по участкам, fps, отметки старта (marks).
  *
- * Quality — адаптивное качество по измеренной частоте кадров: на слабом телефоне снижает pixelRatio, число
- * оболочек меха и частоту трекера; на сильном ничего не меняет (уровень 0 = как без адаптации).
- * Решение принимается по скользящему окну ~2 с, вниз быстрее, вверх — медленно и с гистерезисом (без «качелей»).
- * ?q=0|1|2|3 — зафиксировать уровень (для сравнения на телефоне), ?q=auto — по умолчанию.
+ * Quality — уровни качества high/mid/low/min (docs/PERF.md): стартовый — по устройству (src/config/perf.ts detectTier),
+ * дальше регулятор по измеренной частоте кадров: на слабом телефоне снижает pixelRatio, оболочки и пряди меха, размытие
+ * под кнопками, частицы и частоту трекера; на сильном ничего не меняет (high = как без уровней).
+ * Решение принимается по скользящему окну ~2 с, вниз быстрее, вверх — медленно, с гистерезисом и не выше потолка
+ * устройства; уровень, на котором после подъёма снова тормозило, следующий раз ждёт вдвое дольше (без «качелей»).
+ * ?q=low|mid|high|min (или 0..3) — зафиксировать уровень (для сравнения на телефоне), ?q=auto — по умолчанию.
  */
+
+import { levelParam, type LevelName } from '../config/perf';
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -113,45 +117,84 @@ export class PerfMeter {
 export const perf = new PerfMeter();
 
 export interface QualityLevel {
-  /** множитель к devicePixelRatio (не выше 2) */
+  /** имя уровня (src/config/perf.ts): high | mid | low | min */
+  name: LevelName;
+  /** потолок pixelRatio 3D-слоя и холста эффектов (не выше «телефонного» 1,5 / ПК 2 — src/core/energy.ts) */
   dprCap: number;
   /** доля оболочек меха (1 — все) */
   fur: number;
+  /** пряди-карточки меха (щёки, макушка, хвост): прозрачные, со смешиванием — дорогая перерисовка */
+  cards: boolean;
   /** максимум кадров трекера в секунду (0 — без ограничения: по кадрам камеры) */
   trackerHz: number;
+  /** размытие фона под кнопками и пузырями (backdrop-filter над живым 3D пересчитывается каждый кадр) */
+  blur: boolean;
+  /** потолок числа частиц эффектов (доля от 900; слой эффектов ещё и сам снижает по своему бюджету) */
+  fx: number;
 }
 
-/** 0 — как без адаптации; дальше — дешевле */
+/**
+ * 0 high — как без уровней (iPhone, сильные Android: ничего не меняется); дальше — дешевле.
+ * Замеры и что видно глазами — docs/PERF.md.
+ */
 export const QUALITY_LEVELS: QualityLevel[] = [
-  { dprCap: 2, fur: 1, trackerHz: 0 },
-  { dprCap: 1.5, fur: 1, trackerHz: 30 },
-  { dprCap: 1.25, fur: 0.5, trackerHz: 24 },
-  { dprCap: 1, fur: 0.25, trackerHz: 20 },
+  { name: 'high', dprCap: 2, fur: 1, cards: true, trackerHz: 0, blur: true, fx: 1 },
+  { name: 'mid', dprCap: 1.25, fur: 0.67, cards: true, trackerHz: 24, blur: false, fx: 0.75 },
+  { name: 'low', dprCap: 1, fur: 0.5, cards: true, trackerHz: 20, blur: false, fx: 0.5 },
+  { name: 'min', dprCap: 1, fur: 0.34, cards: false, trackerHz: 15, blur: false, fx: 0.35 },
 ];
+
+export interface QualityOptions {
+  /** стартовый уровень (по устройству, src/config/perf.ts detectTier) */
+  start?: number;
+  /** лучший уровень, до которого регулятор поднимается сам (слабому телефону — не выше mid) */
+  ceiling?: number;
+}
+
+/** вверх — после стольких секунд ровной частоты; уровень, с которого уже падали после подъёма, — вдвое дольше (до 160 с) */
+const UP_HOLD = 10;
+const UP_HOLD_MAX = 160;
 
 export class AdaptiveQuality {
   level = 0;
-  /** уровень зафиксирован (?q=N) */
+  /** уровень зафиксирован (?q=low|mid|high|min|0..3) */
   readonly fixed: boolean;
-  onChange: (lvl: QualityLevel, i: number) => void = () => {};
+  /** лучший уровень для авто-подъёма */
+  readonly ceiling: number;
+  onChange: (lvl: QualityLevel, i: number, why: string) => void = () => {};
   private win: number[] = [];
   private winT = 0;
   private goodT = 0;
   private cooldown = 0;
   /** не судить первые секунды (компиляция шейдеров, загрузка) */
   private warmup = 3;
-  /** вкладка была скрыта/кадр — пауза: не считать */
   private readonly target: number;
+  /** сколько ждать ровной частоты перед подъёмом НА уровень i (растёт, если после подъёма снова тормозило) */
+  private hold: number[] = QUALITY_LEVELS.map(() => UP_HOLD);
+  /** куда и когда (с от старта регулятора) поднимались последний раз */
+  private upTo = -1;
+  private upAt = -1e9;
+  private clock = 0;
+  /** последняя оценка частоты окна (FPS-метр), к/с — приведённая к 60 при потолке энергобюджета */
+  lastFps = 0;
 
-  constructor(param: string | null, target = 50) {
+  constructor(param: string | null, target = 50, opts: QualityOptions = {}) {
     this.target = target;
-    const n = param === null || param === 'auto' ? NaN : Number(param);
-    this.fixed = Number.isFinite(n);
-    if (this.fixed) this.level = Math.max(0, Math.min(QUALITY_LEVELS.length - 1, Math.round(n)));
+    const n = levelParam(param);
+    this.fixed = n !== null;
+    const top = QUALITY_LEVELS.length - 1;
+    const clamp = (i: number) => Math.max(0, Math.min(top, Math.round(i)));
+    this.ceiling = clamp(opts.ceiling ?? 0);
+    if (n !== null) this.level = clamp(n);
+    else this.level = clamp(Math.max(opts.start ?? 0, 0));
   }
 
   get current(): QualityLevel {
     return QUALITY_LEVELS[this.level];
+  }
+
+  get name(): LevelName {
+    return QUALITY_LEVELS[this.level].name;
   }
 
   /** сброс окна (вкладка вернулась, сменилась модель) */
@@ -176,6 +219,7 @@ export class AdaptiveQuality {
       return;
     }
     if (dt > 2) return; // пауза (свёрнуто, отладчик) — не кадр; скрытие вкладки сбрасывает окно само (pause)
+    this.clock += dt;
     this.win.push(dt * norm);
     this.winT += dt;
     if (this.cooldown > 0) this.cooldown -= dt;
@@ -183,6 +227,7 @@ export class AdaptiveQuality {
     const s = [...this.win].sort((a, b) => a - b);
     const med = s[Math.floor(s.length / 2)];
     const fps = 1 / med;
+    this.lastFps = fps;
     this.win = [];
     this.winT = 0;
     const wasCapped = this.capped;
@@ -192,24 +237,29 @@ export class AdaptiveQuality {
     const target = this.target;
     const capped30 = !wasCapped && fps > 28 && fps < 32.5 && s[Math.floor(s.length * 0.1)] > 1 / 34;
     if (fps < target * 0.8 && !capped30 && this.level < QUALITY_LEVELS.length - 1) {
-      this.set(this.level + 1);
+      // упали вскоре (≤ 30 с) после подъёма на этот уровень — в следующий раз подниматься на него дольше
+      if (this.level === this.upTo && this.clock - this.upAt < 30) this.hold[this.level] = Math.min(UP_HOLD_MAX, this.hold[this.level] * 2);
+      this.set(this.level + 1, `${fps.toFixed(0)} к/с`);
       this.goodT = 0;
       this.cooldown = 2;
     } else if (fps > target * 1.1) {
-      // вверх — только после 10 с стабильно хорошей частоты
+      // вверх — только после ровной хорошей частоты (10 с; на уровень, где уже тормозило, — дольше) и не выше потолка
       this.goodT += 2;
-      if (this.goodT >= 10 && this.level > 0) {
-        this.set(this.level - 1);
+      const up = this.level - 1;
+      if (up >= this.ceiling && this.goodT >= this.hold[up]) {
+        this.set(up, `${fps.toFixed(0)} к/с ровно ${this.goodT} с`);
+        this.upTo = up;
+        this.upAt = this.clock;
         this.goodT = 0;
         this.cooldown = 4;
       }
     } else this.goodT = 0;
   }
 
-  set(i: number) {
+  set(i: number, why = 'вручную') {
     i = Math.max(0, Math.min(QUALITY_LEVELS.length - 1, i));
     if (i === this.level) return;
     this.level = i;
-    this.onChange(QUALITY_LEVELS[i], i);
+    this.onChange(QUALITY_LEVELS[i], i, why);
   }
 }

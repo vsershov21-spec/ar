@@ -64,6 +64,10 @@ export class FxLayer {
   frameMs = 0;
   /** качество 0.35..1 */
   lod = 1;
+  /** потолок lod по уровню качества (src/core/perf.ts QualityLevel.fx) */
+  lodMax = 1;
+  /** потолок pixelRatio холста по уровню качества (QualityLevel.dprCap) */
+  dprCap = 2;
   palette: Palette = { primary: '#111', secondary: '#B6FF3B', accent: '#FF6FB5', fx: ['#fff'] };
   tuning: FxTuning = {};
   /** тематические наклейки текущего кота (meta.json → stickers, пак СберКота) */
@@ -142,7 +146,7 @@ export class FxLayer {
 
   resize(w: number, h: number) {
     // телефон: 1,5 (как видео камеры и 3D-слой) — полноэкранный холст на 44% меньше (390×844: 0,74 Мп вместо 1,3 Мп)
-    this.dpr = Math.min(isMobileDevice() ? 1.5 : 2, window.devicePixelRatio || 1);
+    this.dpr = Math.min(isMobileDevice() ? 1.5 : 2, this.dprCap, window.devicePixelRatio || 1);
     this.w = w;
     this.h = h;
     this.wasEmpty = false;
@@ -497,7 +501,8 @@ export class FxLayer {
     if ((empty && this.wasEmpty) || (onlySheet && !empty && this.sheetStill && this.sheet.still(this.tilt))) {
       this.cost = 0;
       this.frameMs += (0 - this.frameMs) * 0.1;
-      if (this.frameMs < 2.5 && this.lod < 1) this.lod = Math.min(1, this.lod + 0.005);
+      if (this.frameMs < 2.5 && this.lod < this.lodMax) this.lod = Math.min(this.lodMax, this.lod + 0.005);
+      this.lod = Math.min(this.lod, this.lodMax);
       this.parts.cap = Math.round(900 * this.lod);
       return;
     }
@@ -524,7 +529,8 @@ export class FxLayer {
     this.cost = 0;
     this.frameMs += (ms - this.frameMs) * 0.1;
     if (this.frameMs > 4 && this.lod > 0.35) this.lod = Math.max(0.35, this.lod - 0.02);
-    else if (this.frameMs < 2.5 && this.lod < 1) this.lod = Math.min(1, this.lod + 0.005);
+    else if (this.frameMs < 2.5 && this.lod < this.lodMax) this.lod = Math.min(this.lodMax, this.lod + 0.005);
+    this.lod = Math.min(this.lod, this.lodMax);
     this.parts.cap = Math.round(900 * this.lod);
   }
 

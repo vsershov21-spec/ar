@@ -1,0 +1,15 @@
+/*
+ * Уровни качества mid / low / min (src/core/perf.ts QualityLevel.blur, docs/PERF.md): без размытия фона под кнопками,
+ * подписями и пузырями. backdrop-filter над живым 3D-слоем и видео камеры пересчитывается каждый кадр — на Mali-G57
+ * это заметная доля кадра. Стекло вместо размытия — чуть плотнее, чтобы текст читался так же.
+ */
+html.perf-noblur *,
+html.perf-noblur *::before,
+html.perf-noblur *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.perf-noblur {
+  --glass: rgba(10, 34, 40, 0.74);
+  --glass-strong: rgba(10, 34, 40, 0.86);
+}

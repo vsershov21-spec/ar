@@ -131,6 +131,8 @@ export const PARAMS: Record<string, { feature: FeatureId; test?: boolean; keep?:
   meshy: { feature: 'anims.meshy' }, // ?meshy=0 — lab без клипов Meshy (сравнить с опорами)
   asr: { feature: 'asr.web' }, // ?asr=web — Web Speech (звук уходит в облако): с детьми нельзя, даже со страницы /test
   meshyreport: { feature: 'anims.meshy', test: true }, // ?meshyreport — таблица клипов Meshy во вкладке «Тест» (ui/deskPanel.ts)
+  q: { feature: 'debug.flows', test: true }, // ?q=low|mid|high|min — уровень качества (src/config/perf.ts, docs/PERF.md); lab и /test
+  hud: { feature: 'debug.flows', test: true }, // ?hud — FPS-метр в lab (со страницы /test он и так виден: src/debug/fpsMeter.ts)
 };
 
 /**

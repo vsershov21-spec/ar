@@ -29,6 +29,9 @@ import { NAMES, normalize, matchIntent } from './voice/intents';
 import { personaMeta } from './character/personaMeta';
 import { CardMonitor, LumaSampler, cardScreenFrac, type CardEvent } from './tracker/cardMonitor';
 import { perf, AdaptiveQuality, type QualityLevel } from './core/perf';
+import { TIER_LEVEL, detectTier, readDeviceInfo, type TierDecision } from './config/perf';
+import { fpsMeterWanted, mountFpsMeter } from './debug/fpsMeter';
+import './ui/perf.css';
 import { prefetchModel, prefetchSettled, warmModel } from './core/modelUrl';
 import { variantGlb } from './character/modelVariant';
 import { loadMemory } from './scenario/memory';
@@ -154,8 +157,15 @@ export class App {
   onFrame: (dt: number) => void = () => {};
   /** «Мир кота» без камеры: комната-хаб, зоны, портал (src/home) */
   home!: HomeMode;
-  /** адаптивное качество (src/core/perf.ts): ?q=0..3 — зафиксировать уровень */
-  readonly quality = new AdaptiveQuality(new URLSearchParams(location.search).get('q'));
+  /**
+   * Уровни качества (docs/PERF.md): стартовый — по устройству (src/config/perf.ts detectTier: видеокарта, память,
+   * ядра), дальше — регулятор по частоте кадров (src/core/perf.ts). ?q=low|mid|high|min — зафиксировать (lab и /test).
+   */
+  readonly quality: AdaptiveQuality;
+  /** решение по устройству: уровень, потолок регулятора, признаки */
+  readonly tier: TierDecision;
+  /** строка видеокарты (WEBGL_debug_renderer_info) — в лог и FPS-метр */
+  readonly gpu: string;
   /** энергобюджет (src/core/energy.ts): частота рендера и трекера по тому, что происходит; ?fps=N, ?energy=0|1 */
   readonly energy = makeEnergy();
   /** pixelRatio без адаптации: телефон 1,5…2 по экрану, ?dpr=N — вручную */
@@ -168,7 +178,12 @@ export class App {
   constructor(root: HTMLElement, readonly params: AppParams) {
     this.root = root;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.debug });
-    this.renderer.setPixelRatio(this.basePr());
+    // уровень качества — до первого кадра: видеокарта из контекста этого же рендерера (без лишнего холста)
+    const dev = readDeviceInfo(this.renderer.getContext());
+    this.gpu = dev.gpu;
+    this.tier = detectTier(dev, navigator.maxTouchPoints ?? 0);
+    this.quality = new AdaptiveQuality(new URLSearchParams(location.search).get('q'), 50, { start: TIER_LEVEL[this.tier.tier], ceiling: this.tier.ceiling });
+    this.renderer.setPixelRatio(Math.min(this.basePr(), this.quality.current.dprCap));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.domElement.className = 'gl';
     setGlRenderer(this.renderer);
@@ -182,7 +197,10 @@ export class App {
     // ребёнок за это время читает заставку и даёт разрешения
     if (this.quick) this.prefetchCat('high');
     prepareHomeFlow(); // ?flow=home — без знакомства, до режиссёра (src/home)
-    this.quality.onChange = (lvl, i) => this.applyQuality(lvl, i);
+    this.quality.onChange = (lvl, i, why) => this.applyQuality(lvl, i, why);
+    console.info(`[perf] уровень ${this.quality.name}${this.quality.fixed ? ' (?q)' : ''}: устройство ${this.tier.tier} [${this.tier.why.join(' ')}], потолок ${this.tier.ceiling}, gpu «${this.gpu || '?'}»`);
+    // FPS-метр: только со страницы /test (from=test) и в lab с ?hud
+    if (fpsMeterWanted(location.search, document.referrer)) mountFpsMeter(this);
     document.addEventListener('visibilitychange', () => this.quality.pause());
     // энергобюджет: поворот телефона (гироскоп; на iOS — после разрешения «Движение и ориентация»)
     window.addEventListener('devicemotion', (e) => {
@@ -209,6 +227,7 @@ export class App {
     this.stage.constrainToCard = !this.tracker.capabilities.worldTracking;
     this.fx = new FxLayer(this.root);
     this.fx.attachScene(this.renderer.domElement);
+    this.applyQuality(this.quality.current, this.quality.level, 'старт');
     this.voice = new VoicePlayer(this.audio);
     this.engine = new VoiceEngine(this.audio, this.voice, { asr: p.asr, mode: p.mic, grammar: new URLSearchParams(location.search).get('grammar') !== '0' });
     // быстрый старт: онбординг ждёт только контент и манифест озвучки; звуки эффектов (~0,3 МБ) догружаются
@@ -1189,18 +1208,39 @@ export class App {
     }
   }
 
-  /** адаптивное качество: чёткость рендера, слои меха, частота трекера */
-  private applyQuality(lvl: QualityLevel, i: number) {
+  /**
+   * Уровень качества (src/core/perf.ts QUALITY_LEVELS, docs/PERF.md): чёткость 3D и холста эффектов, слои и пряди меха,
+   * размытие под кнопками (класс perf-noblur, ui/perf.css), частицы, частота трекера. high — как без уровней.
+   */
+  private applyQuality(lvl: QualityLevel, i: number, why = '') {
     const pr = Math.min(this.basePr(), lvl.dprCap);
+    let resize = false;
     if (Math.abs(this.renderer.getPixelRatio() - pr) > 1e-3) {
       this.renderer.setPixelRatio(pr);
-      if (this.tracker) this.resize();
+      resize = true;
     }
-    if (this.character) void import('./character/furShell').then((m) => m.setFurQuality(this.character.object, lvl.fur));
+    if (this.fx) {
+      this.fx.lodMax = lvl.fx;
+      if (this.fx.dprCap !== lvl.dprCap) {
+        this.fx.dprCap = lvl.dprCap;
+        resize = true;
+      }
+    }
+    if (resize && this.tracker) this.resize();
+    void import('./character/furShell').then((m) => {
+      m.setFurPxScale(this.basePr() / pr);
+      if (this.character) m.setFurQuality(this.character.object, lvl.fur, lvl.cards);
+    });
     this.qualityTrackerHz = lvl.trackerHz; // вместе с энергобюджетом — в frame()
-    if (i > 0 || this.loggedQ) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('perf-noblur', !lvl.blur);
+      document.documentElement.dataset.perf = lvl.name;
+    }
+    if (why && why !== 'старт' && (i > 0 || this.loggedQ)) {
       this.loggedQ = true;
-      this.director?.log(`качество: уровень ${i} (pixelRatio ${pr.toFixed(2)}, мех ×${lvl.fur}, трекер ${lvl.trackerHz || '—'} Гц)`);
+      const msg = `качество: ${lvl.name} (${why}; pixelRatio ${pr.toFixed(2)}, мех ×${lvl.fur}${lvl.cards ? '' : ' без прядей'}, размытие ${lvl.blur ? 'да' : 'нет'}, трекер ${lvl.trackerHz || '—'} Гц)`;
+      this.director?.log(msg);
+      console.info('[perf] ' + msg);
     }
   }
   private loggedQ = false;
