@@ -28,7 +28,13 @@ export const EVENTS = [
   // онборды в сервисы (src/ui/serviceOnboard.ts, feature 'onb.services'): шаг онборда — сервис и метка шага, без имени
   'onb_step',
 ] as const;
-export type EventName = (typeof EVENTS)[number];
+/**
+ * Ошибки и сбои с реальных телефонов (src/boot, docs/ANALYTICS.md «Ошибки и сбои»): хэш шаблона сообщения, без текста.
+ * Отдельный список: сервер (server/progress FUNNEL) принимает их, когда их добавят туда (зона ops) — до этого он их
+ * выбрасывает (в пачке — по одному, остальные события пачки сохраняются).
+ */
+export const ERROR_EVENTS = ['app_error', 'gl_lost', 'boot_fail', 'boot_retry', 'model_fail'] as const;
+export type EventName = (typeof EVENTS)[number] | (typeof ERROR_EVENTS)[number];
 
 type Kind = 'num' | 'id';
 /** свойства события: только эти ключи и типы (остальное выбрасывается) */
@@ -61,6 +67,16 @@ export const PROPS: Partial<Record<EventName, Record<string, Kind>>> = {
   // svc — samokat|kids, step — метка шага (open, hello, collect, item, sheet, send, piggy, tour, go, close…),
   // n — номер (продукт в корзине, шаг экскурса), kind — как ушли (deeplink|web|stub), at — на каком шаге закрыли
   onb_step: { svc: 'id', step: 'id', n: 'num', kind: 'id', at: 'id' },
+  // k — вид (error|rejection|frame|boot|gl), w — где (секция кадра / стадия старта), h — FNV-1a хэш нормализованного
+  // сообщения (сам текст не уходит — src/boot/errors.ts), f — чанк бандла, ln/col — строка/колонка, ph — фаза, p — кот
+  app_error: { k: 'id', w: 'id', h: 'id', f: 'id', ln: 'num', col: 'num', ph: 'id', p: 'id' },
+  // потеря WebGL-контекста: restored 0/1, ms — до восстановления, sec — с начала сессии, ph — фаза
+  gl_lost: { restored: 'num', ms: 'num', sec: 'num', ph: 'id' },
+  // старт не удался: why — script|noboot|timeout|init|init_timeout|webgl|model; ms — от начала навигации
+  boot_fail: { why: 'id', ms: 'num' },
+  boot_retry: { ms: 'num' },
+  // модель кота не загрузилась после повторов: persona, why (stall|timeout|http_404|net|parse), at — boot|switch
+  model_fail: { persona: 'id', why: 'id', at: 'id' },
 };
 const ID_RE = /^[a-z0-9_:.-]{1,32}$/i;
 
@@ -102,7 +118,7 @@ export type Props = Record<string, string | number>;
 
 /** белый список: неизвестное событие — null; свойства — только из PROPS, числа — целые 0…10⁷, строки — латинские id */
 export function sanitize(name: string, props: Record<string, unknown> = {}): { name: EventName; props: Props } | null {
-  if (!(EVENTS as readonly string[]).includes(name)) return null;
+  if (!(EVENTS as readonly string[]).includes(name) && !(ERROR_EVENTS as readonly string[]).includes(name)) return null;
   const rules = PROPS[name as EventName] ?? {};
   const out: Props = {};
   for (const [k, kind] of Object.entries(rules)) {
@@ -130,6 +146,15 @@ export interface AnalyticsOptions {
   flushMs?: number;
   /** таймер (тесты) */
   schedule?: (f: () => void, ms: number) => unknown;
+  /** короткий sha сборки (meta ar-build) — полем b в каждое тело (событие и пачку): регресс связывается с выпуском */
+  build?: string | null;
+}
+
+/** sha сборки из <meta name="ar-build" content="<sha> <редакция>">: 7 hex, иначе null */
+export function buildSha(doc: Pick<Document, 'querySelector'> | null = typeof document !== 'undefined' ? document : null): string | null {
+  const c = doc?.querySelector('meta[name="ar-build"]')?.getAttribute('content') ?? '';
+  const m = /^([0-9a-f]{7,40})\b/i.exec(c.trim());
+  return m ? m[1].toLowerCase().slice(0, 7) : null;
 }
 
 export const ENDPOINT = '/api/progress/event';
@@ -158,7 +183,7 @@ export class Analytics {
     this.timer = null;
     if (!this.queue.length) return true;
     const events = this.queue.splice(0, BATCH_MAX);
-    const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, ...(this.o.src ? { src: this.o.src } : {}), events });
+    const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, ...(this.o.src ? { src: this.o.src } : {}), ...(this.o.build ? { b: this.o.build } : {}), events });
     let ok = false;
     try {
       ok = this.o.send(ENDPOINT, body);
@@ -184,7 +209,7 @@ export class Analytics {
       if (this.queue.length >= BATCH_MAX) ok = this.flush();
       else if (!this.timer) this.timer = (this.o.schedule ?? setTimeout)(() => void this.flush(), this.o.flushMs ?? FLUSH_MS);
     } else {
-      const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, name: ev.name, props: ev.props, ts, ...(this.o.src ? { src: this.o.src } : {}) });
+      const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, name: ev.name, props: ev.props, ts, ...(this.o.src ? { src: this.o.src } : {}), ...(this.o.build ? { b: this.o.build } : {}) });
       try {
         ok = this.o.send(ENDPOINT, body);
       } catch {
@@ -226,6 +251,7 @@ export function bootAnalytics(): Analytics {
     src: readSrc(location.search, store),
     clock: () => performance.now(),
     batch: true,
+    build: buildSha(),
   });
   (window as unknown as { __analytics: Analytics }).__analytics = inst;
   inst.track('open', {}, true);
