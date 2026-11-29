@@ -261,8 +261,6 @@ export class App {
   async init() {
     try {
       await this.initSteps();
-      this.bootDone = true;
-      this.bootResolve();
     } catch (e) {
       this.bootReject(e);
       this.bootReady.catch(() => undefined);
@@ -474,6 +472,9 @@ export class App {
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
     runFlow(this);
+    // готово: ранний тап (MVP) дождался — wake идёт дальше; быстрый вход будит сразу (без лишнего ожидания)
+    this.bootDone = true;
+    this.bootResolve();
     // быстрый вход: нажатие на заставке (раньше или сейчас) → wake
     this.quick?.ready({ wake: () => void this.wake(), log: (s) => this.director.log(s) });
   }
