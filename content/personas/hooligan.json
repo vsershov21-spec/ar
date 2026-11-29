@@ -699,19 +699,16 @@
     "onb_samokat_hello": {
       "clip": "none"
     },
-    "onb_samokat_collect": {
+    "onb_samokat_show": {
       "clip": "none"
     },
-    "onb_samokat_sheet": {
+    "onb_samokat_fast": {
       "clip": "none"
     },
-    "onb_samokat_sent": {
+    "onb_samokat_wow": {
       "clip": "none"
     },
-    "onb_samokat_stub": {
-      "clip": "none"
-    },
-    "onb_samokat_later": {
+    "onb_samokat_bye": {
       "clip": "none"
     },
     "onb_kids_hello": {
@@ -3643,42 +3640,34 @@
         "face": "smirk"
       }
     ],
-    "onb_samokat_collect": [
+    "onb_samokat_show": [
       {
-        "id": "hooligan.onb_samokat_collect.01",
-        "text": "Смотри, ща соберу нам перекус после школы!",
-        "emotion": "excited",
-        "face": "excited"
-      }
-    ],
-    "onb_samokat_sheet": [
-      {
-        "id": "hooligan.onb_samokat_sheet.01",
-        "text": "Готово! Отправим маме — пусть оплатит?",
+        "id": "hooligan.onb_samokat_show.01",
+        "text": "Зырь, сколько тут всего вкусного!",
         "emotion": "cheeky",
         "face": "smirk"
       }
     ],
-    "onb_samokat_sent": [
+    "onb_samokat_fast": [
       {
-        "id": "hooligan.onb_samokat_sent.01",
-        "text": "Ура! Мама глянет и оплатит.",
-        "emotion": "happy",
-        "face": "happy"
+        "id": "hooligan.onb_samokat_fast.01",
+        "text": "А привозят быстро — прям к двери!",
+        "emotion": "excited",
+        "face": "excited"
       }
     ],
-    "onb_samokat_stub": [
+    "onb_samokat_wow": [
       {
-        "id": "hooligan.onb_samokat_stub.01",
-        "text": "Покажи этот экран маме — она закажет!",
-        "emotion": "neutral",
-        "face": "neutral"
+        "id": "hooligan.onb_samokat_wow.01",
+        "text": "Чётко, да? Ну что, играем дальше!",
+        "emotion": "cheeky",
+        "face": "smirk"
       }
     ],
-    "onb_samokat_later": [
+    "onb_samokat_bye": [
       {
-        "id": "hooligan.onb_samokat_later.01",
-        "text": "Окей, перекус подождёт.",
+        "id": "hooligan.onb_samokat_bye.01",
+        "text": "Окей! Глянем ещё как-нибудь.",
         "emotion": "neutral",
         "face": "neutral"
       }

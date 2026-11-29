@@ -660,19 +660,16 @@
     "onb_samokat_hello": {
       "clip": "none"
     },
-    "onb_samokat_collect": {
+    "onb_samokat_show": {
       "clip": "none"
     },
-    "onb_samokat_sheet": {
+    "onb_samokat_fast": {
       "clip": "none"
     },
-    "onb_samokat_sent": {
+    "onb_samokat_wow": {
       "clip": "none"
     },
-    "onb_samokat_stub": {
-      "clip": "none"
-    },
-    "onb_samokat_later": {
+    "onb_samokat_bye": {
       "clip": "none"
     },
     "onb_kids_hello": {
@@ -3514,44 +3511,36 @@
         "face": "happy"
       }
     ],
-    "onb_samokat_collect": [
+    "onb_samokat_show": [
       {
-        "id": "kind.onb_samokat_collect.01",
-        "text": "Смотри, собираю нам перекус после школы.",
+        "id": "kind.onb_samokat_show.01",
+        "text": "Смотри, сколько тут всего вкусного.",
         "emotion": "caring",
         "face": "caring"
       }
     ],
-    "onb_samokat_sheet": [
+    "onb_samokat_fast": [
       {
-        "id": "kind.onb_samokat_sheet.01",
-        "text": "Готово! Отправим маме — пусть оплатит?",
-        "emotion": "caring",
-        "face": "caring"
-      }
-    ],
-    "onb_samokat_sent": [
-      {
-        "id": "kind.onb_samokat_sent.01",
-        "text": "Ура! Мама посмотрит и оплатит.",
+        "id": "kind.onb_samokat_fast.01",
+        "text": "А привозят быстро — прямо к двери!",
         "emotion": "happy",
         "face": "happy"
       }
     ],
-    "onb_samokat_stub": [
+    "onb_samokat_wow": [
       {
-        "id": "kind.onb_samokat_stub.01",
-        "text": "Покажи этот экран маме — она закажет.",
-        "emotion": "caring",
-        "face": "caring"
+        "id": "kind.onb_samokat_wow.01",
+        "text": "Здорово, правда? Ну что, играем дальше!",
+        "emotion": "happy",
+        "face": "happy"
       }
     ],
-    "onb_samokat_later": [
+    "onb_samokat_bye": [
       {
-        "id": "kind.onb_samokat_later.01",
-        "text": "Хорошо, перекус подождёт.",
-        "emotion": "neutral",
-        "face": "neutral"
+        "id": "kind.onb_samokat_bye.01",
+        "text": "Хорошо! Посмотрим ещё как-нибудь.",
+        "emotion": "caring",
+        "face": "caring"
       }
     ],
     "onb_kids_hello": [

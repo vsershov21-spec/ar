@@ -822,20 +822,17 @@ cheeky: Чуть позже! Давай ещё немного поиграем �
 ## onb_samokat_hello | clip=none
 cheeky: Йо! Это Самокат — у них куча вкусняшек!
 
-## onb_samokat_collect | clip=none
-excited: Смотри, ща соберу нам перекус после школы!
+## onb_samokat_show | clip=none
+cheeky: Зырь, сколько тут всего вкусного!
 
-## onb_samokat_sheet | clip=none
-cheeky: Готово! Отправим маме — пусть оплатит?
+## onb_samokat_fast | clip=none
+excited: А привозят быстро — прям к двери!
 
-## onb_samokat_sent | clip=none
-happy: Ура! Мама глянет и оплатит.
+## onb_samokat_wow | clip=none
+cheeky: Чётко, да? Ну что, играем дальше!
 
-## onb_samokat_stub | clip=none
-neutral: Покажи этот экран маме — она закажет!
-
-## onb_samokat_later | clip=none
-neutral: Окей, перекус подождёт.
+## onb_samokat_bye | clip=none
+neutral: Окей! Глянем ещё как-нибудь.
 
 ## onb_kids_hello | clip=none
 cheeky: А это СберKids. Тут живут твои деньги и копилка!

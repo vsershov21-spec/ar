@@ -2,21 +2,23 @@
  * Онборды в сервисы (feature 'onb.services', docs/scenario/ONBOARDS.md): ребёнок жмёт значок сервиса с «?» в левой
  * колонке меню («Сюрпризы», ui/tomLayout.ts) — кот проводит маленький онборд, панель снизу, кот сдвинут над ней.
  *
- *   Самокат:  «Ой! Это Самокат, у них столько вкусняшек!» → «Смотри, собираю нам перекус после школы!» — 6 продуктов
- *             летят от кота в корзину, счётчик растёт → лист «Перекус от <кота>» с кнопкой «Отправить маме на оплату»
- *             (диплинк Самоката — config/onboards.ts SAMOKAT_DEEPLINK; пока плейсхолдер — честная заглушка «покажи маме»).
+ *   Самокат:  ВИТРИНА (продакт 29.11: показать, что есть, — без корзины, «отправить маме» и оплаты). «Ой! Это Самокат,
+ *             у них столько вкусняшек!» → «Смотри, сколько тут всего вкусного!» — по одному предмету летят от кота в
+ *             плитки витрины (снеки, фрукты, йогурты, соки, мороженое) → самокат в плитку «Привезут быстро» → мягкий
+ *             выход «Классно!» / «Ещё посмотрю»; «Открыть Самокат» — только с настоящей ссылкой (SAMOKAT_DEEPLINK,
+ *             пока плейсхолдер — кнопки нет).
  *   СберKids: «А это СберKids. Тут живут твои деньги и копилка!» → карточка «Копилка на мечту», в неё летят монетки,
  *             прогресс растёт → экскурс 3 шага (копилка, задания, карта) → «Войти в СберKids» (ui/kidsOffer.ts goKids,
  *             существующий переход config/sberkids.ts с меткой точки ?src).
  *
- * Реплики — пузырём без голоса (записей ElevenLabs пока нет, список — config/onboards.ts ONB_VOICE_LINES).
+ * Реплики — голосом кота (director.serviceLine), нет записи — пузырём текстом (config/onboards.ts ONB_EVENTS, ONB_LINES).
  * Аналитика: onb_step { svc, step, n?, kind?, at? } на каждый шаг; без имени ребёнка и текстов (152-ФЗ, docs/ANALYTICS.md).
  * Пока онборд идёт — сцена снаружи режиссёра (app.ts wireOrchestrator: кнопка другого действия закрывает онборд),
  * колонки меню спрятаны (uiContext busy 'onb'), чипы и карточка СберKids — тоже (класс onb-on на корне UI).
  */
 import './onboard.css';
 import { track } from '../analytics';
-import { FROM_CAT, KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, PIGGY, SAMOKAT_DEEPLINK, SNACKS, isPlaceholderUrl, withMark, type SvcId } from '../config/onboards';
+import { KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_FAST, SAMOKAT_SHOW, isPlaceholderUrl, withMark, type SvcId } from '../config/onboards';
 import type { PersonaId } from '../persona/types';
 import { goKids, openTab } from './kidsOffer';
 
@@ -47,16 +49,15 @@ export interface OnbHost {
   log?(s: string): void;
 }
 
-/** простые иконки перекуса (24×24): яблоко, банан, йогурт, сок, сырок, печенье */
-export const SNACK_SVG: Record<string, string> = {
-  apple: '<svg viewBox="0 0 24 24"><path d="M12 7.5c-1.6-1.2-5.5-1.4-6.5 2.4-.9 3.6 1.4 9.4 4.2 9.6 1 .1 1.5-.5 2.3-.5s1.3.6 2.3.5c2.8-.2 5.1-6 4.2-9.6-1-3.8-4.9-3.6-6.5-2.4z" fill="#ff4d4d"/><path d="M12 7.5c.1-1.8.8-3.2 2.2-4" stroke="#6b3b12" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M13 5.6c1.6-1.4 3.4-1.2 4.2-.6-.9 1.4-2.6 1.9-4.2.6z" fill="#3fbf4a"/></svg>',
-  banana: '<svg viewBox="0 0 24 24"><path d="M5 6.5c-.6 6.4 4.1 12 11.6 11.4 1.4-.1 2.7-.6 3.4-1.4-6.2.4-10.4-3.6-11.6-10.2z" fill="#ffd23a"/><path d="M4.4 6.8 5.8 5" stroke="#7a5a12" stroke-width="1.8" stroke-linecap="round"/><path d="M8.4 6.4c1.2 5.6 4.8 9 10.6 10" stroke="#e0a800" stroke-width="1.1" fill="none"/></svg>',
+/** иконки витрины Самоката (24×24): снеки, фрукты, йогурты, соки, мороженое, «привезут быстро» */
+export const SHOW_SVG: Record<string, string> = {
+  snacks: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#d9a05b"/><circle cx="9" cy="9.5" r="1.3" fill="#5a3315"/><circle cx="14.6" cy="10.4" r="1.1" fill="#5a3315"/><circle cx="11" cy="14.6" r="1.2" fill="#5a3315"/><circle cx="15.2" cy="15" r=".9" fill="#5a3315"/></svg>',
+  fruit: '<svg viewBox="0 0 24 24"><path d="M12 7.5c-1.6-1.2-5.5-1.4-6.5 2.4-.9 3.6 1.4 9.4 4.2 9.6 1 .1 1.5-.5 2.3-.5s1.3.6 2.3.5c2.8-.2 5.1-6 4.2-9.6-1-3.8-4.9-3.6-6.5-2.4z" fill="#ff4d4d"/><path d="M12 7.5c.1-1.8.8-3.2 2.2-4" stroke="#6b3b12" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M13 5.6c1.6-1.4 3.4-1.2 4.2-.6-.9 1.4-2.6 1.9-4.2.6z" fill="#3fbf4a"/></svg>',
   yogurt: '<svg viewBox="0 0 24 24"><path d="M6.5 8h11l-1.3 11.2a1.6 1.6 0 0 1-1.6 1.3H9.4a1.6 1.6 0 0 1-1.6-1.3z" fill="#fff"/><path d="M6.5 8h11l-.5 4.2H7z" fill="#ff7fb3"/><rect x="5.5" y="5.5" width="13" height="3" rx="1.2" fill="#c9d6e3"/><circle cx="12" cy="15.8" r="1.8" fill="#ffb8d5"/></svg>',
   juice: '<svg viewBox="0 0 24 24"><path d="M7.5 8.5 10 5.5h4l2.5 3V20a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1z" fill="#ffa53a"/><path d="M7.5 11h9v6.5h-9z" fill="#fff4dc"/><circle cx="12" cy="14.2" r="2" fill="#ff7a1a"/><path d="M13.5 5.5 15 2.5" stroke="#4aa3ff" stroke-width="1.6" stroke-linecap="round"/></svg>',
-  cheese: '<svg viewBox="0 0 24 24"><rect x="4" y="8.5" width="16" height="7" rx="3.5" fill="#6b3b2a"/><rect x="4" y="8.5" width="16" height="3.6" rx="1.8" fill="#8a4f38"/><path d="M8 15.5h8" stroke="#ffd9a8" stroke-width="1.4"/><circle cx="16.5" cy="10.5" r=".9" fill="#ffd9a8"/></svg>',
-  cookie: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#d9a05b"/><circle cx="9" cy="9.5" r="1.3" fill="#5a3315"/><circle cx="14.6" cy="10.4" r="1.1" fill="#5a3315"/><circle cx="11" cy="14.6" r="1.2" fill="#5a3315"/><circle cx="15.2" cy="15" r=".9" fill="#5a3315"/></svg>',
+  icecream: '<svg viewBox="0 0 24 24"><path d="M8.2 11.5h7.6L12.6 21a.6.6 0 0 1-1.2 0z" fill="#e8a65a"/><path d="M9.4 13.4l4.6 3M14.6 13.4l-4.4 3.4" stroke="#c07a2c" stroke-width=".9"/><circle cx="9.6" cy="9.6" r="3.2" fill="#ff9fc2"/><circle cx="14.4" cy="9.6" r="3.2" fill="#fff3c4"/><circle cx="12" cy="6.4" r="3.3" fill="#9be2c4"/><circle cx="12.6" cy="4.8" r=".9" fill="#ff4d4d"/></svg>',
+  fast: '<svg viewBox="0 0 24 24"><path d="M5 16.5h7.6l3-8.5H18" fill="none" stroke="#ff335f" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="17" r="2.2" fill="#14201a"/><circle cx="17.5" cy="17" r="2.2" fill="#14201a"/><path d="M1.5 10h4M2.5 13h3" stroke="#ffb3c4" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
-const CART_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.4l2.2 10.6a1.6 1.6 0 0 0 1.6 1.3h7.7a1.6 1.6 0 0 0 1.6-1.2L20.2 8H6.3"/><circle cx="9.5" cy="19.5" r="1.4" fill="currentColor"/><circle cx="17" cy="19.5" r="1.4" fill="currentColor"/></svg>';
 const COIN_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#ffc83a"/><circle cx="12" cy="12" r="6.6" fill="#ffd966" stroke="#e0a400" stroke-width="1.2"/><path d="M10 9h3a1.8 1.8 0 0 1 0 3.6h-3V9zm0 3.6v3M9 14.2h3.6" stroke="#b07a00" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>';
 const TOUR_SVG: Record<string, string> = {
   piggy: '<svg viewBox="0 0 48 48"><ellipse cx="24" cy="27" rx="15" ry="11.5" fill="#ff9fc2"/><circle cx="35.5" cy="26" r="4.6" fill="#ffb6d0"/><circle cx="34.5" cy="25.6" r=".9" fill="#7a2e4a"/><circle cx="36.8" cy="25.6" r=".9" fill="#7a2e4a"/><circle cx="29" cy="21" r="1.4" fill="#4a1d2e"/><path d="M14 17.5l2.5-5 3.5 4.5" fill="#ff9fc2"/><rect x="20" y="15" width="8" height="2.2" rx="1.1" fill="#7a2e4a"/><path d="M15 37v3.5M31 37v3.5" stroke="#ff8ab3" stroke-width="3.2" stroke-linecap="round"/></svg>',
@@ -66,16 +67,7 @@ const TOUR_SVG: Record<string, string> = {
 const KIDS_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#21a038"/><path d="M7 12.5l3.2 3.2L17.5 8.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const SAMOKAT_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#ff335f"/><path d="M7 16.5h6.2l2.4-8h2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.5" cy="16.5" r="1.6" fill="#fff"/><circle cx="16" cy="16.5" r="1.6" fill="#fff"/></svg>';
 
-/** 1 вкусняшка, 2 вкусняшки, 5 вкусняшек */
-export function plural(n: number, one: string, few: string, many: string): string {
-  const a = Math.abs(n) % 100, b = a % 10;
-  if (a > 10 && a < 20) return many;
-  if (b === 1) return one;
-  if (b >= 2 && b <= 4) return few;
-  return many;
-}
-
-export type OnbStage = 'store' | 'sheet' | 'sent' | 'piggy' | 'tour' | 'go';
+export type OnbStage = 'show' | 'end' | 'piggy' | 'tour' | 'go';
 
 export class ServiceOnboard {
   readonly el: HTMLDivElement;
@@ -84,6 +76,7 @@ export class ServiceOnboard {
   private timers: number[] = [];
   private svcNow: SvcId | null = null;
   private stageNow: OnbStage | null = null;
+  /** сколько плиток витрины Самоката уже показано */
   private count = 0;
   private tourAt = 0;
   private piggyPct = 0;
@@ -114,8 +107,8 @@ export class ServiceOnboard {
   get stage(): OnbStage | null {
     return this.stageNow;
   }
-  /** продуктов в корзине (Самокат) */
-  get cart(): number {
+  /** плиток витрины показано (Самокат; «Привезут быстро» — последняя) */
+  get shown(): number {
     return this.count;
   }
   /** наполнение копилки, % (СберKids) */
@@ -165,78 +158,90 @@ export class ServiceOnboard {
     this.el.remove();
   }
 
-  // ───────────── Самокат ─────────────
+  // ───────────── Самокат: витрина ─────────────
+  private tilesHtml(lit: number) {
+    const all = [...SAMOKAT_SHOW, SAMOKAT_FAST];
+    return `<div class="onb-show">${all
+      .map((t, i) => `<span class="onb-tile${t.id === SAMOKAT_FAST.id ? ' fast' : ''}${i < lit ? ' on' : ''}" data-s="${t.id}"><i>${i < lit ? SHOW_SVG[t.id] ?? '' : ''}</i><b>${t.label}</b></span>`)
+      .join('')}</div>`;
+  }
+
   private samokat() {
     const L = ONB_LINES.samokat, E = ONB_EVENTS.samokat;
-    this.setStage('store', `
-      <div class="onb-head">${SAMOKAT_LOGO}<b>Самокат</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      <div class="onb-cart"><span class="onb-cart-ico">${CART_SVG}<em class="onb-count">0</em></span>
-        <span class="onb-slots">${SNACKS.map((s) => `<i data-s="${s.id}" aria-label="${s.label}"></i>`).join('')}</span></div>
-      <p class="onb-cap">Кот собирает перекус…</p>`);
+    this.setStage('show', `
+      <div class="onb-head">${SAMOKAT_LOGO}<b>Что есть в Самокате</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
+      ${this.tilesHtml(0)}`);
     this.say(L.hello, ONB_MS.hello + 400, E.hello);
     this.h.clip('surprised');
     this.step('hello');
     this.later(ONB_MS.hello, () => {
-      this.say(L.collect, SNACKS.length * ONB_MS.snack + ONB_MS.fly + 900, E.collect);
+      this.say(L.show, SAMOKAT_SHOW.length * ONB_MS.snack + ONB_MS.fly + 900, E.show);
       this.h.clip('point_button');
-      this.step('collect');
-      SNACKS.forEach((s, i) => this.later(i * ONB_MS.snack, () => this.throwSnack(s.id, i)));
+      this.step('show');
+      SAMOKAT_SHOW.forEach((t, i) => this.later(i * ONB_MS.snack, () => this.showTile(t.id, i)));
     });
   }
 
-  private throwSnack(id: string, i: number) {
-    const to = this.panel.querySelector('.onb-cart-ico') as HTMLElement | null;
-    this.flyTo(SNACK_SVG[id] ?? '', to, 'onb-snack', () => {
+  /** предмет летит от кота в свою плитку, плитка загорается; после последней — «Привезут быстро» */
+  private showTile(id: string, i: number) {
+    const to = this.panel.querySelector(`.onb-tile[data-s="${id}"]`) as HTMLElement | null;
+    this.flyTo(SHOW_SVG[id] ?? '', to, 'onb-snack', () => {
       this.count++;
-      const c = this.panel.querySelector('.onb-count');
-      if (c) c.textContent = String(this.count);
-      to?.classList.remove('bump');
-      void to?.offsetWidth;
-      to?.classList.add('bump');
-      const slot = this.panel.querySelector(`.onb-slots [data-s="${id}"]`);
-      if (slot) slot.innerHTML = SNACK_SVG[id] ?? '';
+      this.lightTile(to, id);
       this.h.sound('pop_soft');
       this.step('item', { n: i + 1 });
-      // всё в корзине — лист «Перекус от …» (по прилёту последнего, а не по часам: телефон мог притормозить)
-      if (this.count === SNACKS.length) this.later(ONB_MS.toSheet, () => this.samokatSheet());
+      // все плитки показаны — самокат «привезут быстро» (по прилёту последней, а не по часам: телефон мог притормозить)
+      if (this.count === SAMOKAT_SHOW.length) this.later(ONB_MS.toSheet * 0.6, () => this.samokatFast());
     });
   }
 
-  private samokatSheet() {
-    const L = ONB_LINES.samokat, E = ONB_EVENTS.samokat;
-    const p = this.h.persona();
-    this.setStage('sheet', `
-      <div class="onb-head">${SAMOKAT_LOGO}<b>Перекус от ${FROM_CAT[p.id] ?? 'кота'}</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      <ul class="onb-list">${SNACKS.map((s) => `<li>${SNACK_SVG[s.id] ?? ''}<span>${s.label}</span></li>`).join('')}</ul>
-      <p class="onb-cap">${this.count} ${plural(this.count, 'вкусняшка', 'вкусняшки', 'вкусняшек')} после школы</p>
-      <button type="button" class="onb-btn" data-k="send">Отправить маме на оплату</button>
-      <button type="button" class="onb-btn ghost" data-k="later">Не сейчас</button>`);
-    this.say(L.sheet, 5000, E.sheet);
-    this.h.clip('celebrate');
-    this.h.sound('chime_soft');
-    this.step('sheet', { n: this.count });
+  private lightTile(to: HTMLElement | null, id: string) {
+    if (!to) return;
+    to.classList.add('on');
+    const ico = to.querySelector('i');
+    if (ico) ico.innerHTML = SHOW_SVG[id] ?? '';
+    to.classList.remove('bump');
+    void to.offsetWidth;
+    to.classList.add('bump');
   }
 
-  private samokatSend() {
+  private samokatFast() {
     const L = ONB_LINES.samokat, E = ONB_EVENTS.samokat;
-    const url = isPlaceholderUrl(SAMOKAT_DEEPLINK) ? null : withMark(SAMOKAT_DEEPLINK, 'onb', this.h.src());
-    let kind: 'deeplink' | 'stub' = 'stub';
-    if (url) {
-      kind = 'deeplink';
-      if (/^https:/i.test(url)) {
-        if (!openTab(url)) location.href = url;
-      } else location.href = url;
-    }
-    this.step('send', { kind });
-    // заглушка: диплинка Самоката ещё нет — честно просим показать экран маме (ничего не «отправилось»)
-    this.setStage('sent', `
-      <div class="onb-head">${SAMOKAT_LOGO}<b>Перекус от ${FROM_CAT[this.h.persona().id] ?? 'кота'}</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      <ul class="onb-list sm">${SNACKS.map((s) => `<li>${SNACK_SVG[s.id] ?? ''}</li>`).join('')}</ul>
-      <p class="onb-note">${kind === 'stub' ? 'Покажи этот экран маме или папе — они закажут перекус в Самокате.' : 'Отправили! Мама увидит перекус в Самокате.'}</p>
-      <button type="button" class="onb-btn" data-k="done">Готово</button>`);
-    this.say(kind === 'stub' ? L.stub : L.sent, 4200, kind === 'stub' ? E.stub : E.sent);
-    this.h.clip('celebrate');
-    this.h.sound('confetti');
+    const to = this.panel.querySelector(`.onb-tile[data-s="${SAMOKAT_FAST.id}"]`) as HTMLElement | null;
+    this.say(L.fast, ONB_MS.fast + 600, E.fast);
+    this.h.clip('proud');
+    this.flyTo(SHOW_SVG[SAMOKAT_FAST.id] ?? '', to, 'onb-snack', () => {
+      this.count++;
+      this.lightTile(to, SAMOKAT_FAST.id);
+      this.h.sound('chime_soft');
+      this.step('fast');
+      this.later(ONB_MS.fast, () => this.samokatEnd());
+    });
+  }
+
+  /** мягкий выход: «Классно!» / «Ещё посмотрю»; «Открыть Самокат» — только с настоящей ссылкой (не плейсхолдером) */
+  private samokatEnd() {
+    const app = !isPlaceholderUrl(SAMOKAT_DEEPLINK);
+    this.setStage('end', `
+      <div class="onb-head">${SAMOKAT_LOGO}<b>Что есть в Самокате</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
+      ${this.tilesHtml(SAMOKAT_SHOW.length + 1)}
+      <div class="onb-row">
+        <button type="button" class="onb-btn" data-k="wow">Классно!</button>
+        <button type="button" class="onb-btn soft" data-k="later">Ещё посмотрю</button>
+      </div>
+      ${app ? '<button type="button" class="onb-btn ghost" data-k="open_app">Открыть Самокат</button>' : ''}`);
+    this.step('end');
+  }
+
+  /** «Открыть Самокат» (есть настоящая ссылка): витрина Самоката с меткой точки, без корзины и оплаты */
+  private samokatOpen() {
+    if (isPlaceholderUrl(SAMOKAT_DEEPLINK)) return;
+    const url = withMark(SAMOKAT_DEEPLINK, 'onb', this.h.src());
+    if (/^https:/i.test(url)) {
+      if (!openTab(url)) location.href = url;
+    } else location.href = url;
+    this.step('open_app', { kind: 'deeplink' });
+    this.close('done');
   }
 
   // ───────────── СберKids ─────────────
@@ -324,14 +329,17 @@ export class ServiceOnboard {
     if (!svc) return;
     if (k === 'close') return this.close('close');
     if (k === 'later') {
+      this.step('later');
       this.say(svc === 'samokat' ? ONB_LINES.samokat.later : ONB_LINES.kids.later, 2600, svc === 'samokat' ? ONB_EVENTS.samokat.later : ONB_EVENTS.kids.later);
       return this.close('later');
     }
-    if (k === 'send') return this.samokatSend();
-    if (k === 'done') {
+    if (k === 'wow') {
+      this.say(ONB_LINES.samokat.wow, 3000, ONB_EVENTS.samokat.wow);
+      this.h.clip('celebrate');
       this.step('done');
       return this.close('done');
     }
+    if (k === 'open_app') return this.samokatOpen();
     if (k === 'next') return this.tour(this.tourAt + 1);
     if (k === 'kids_go') {
       // существующий переход в СберKids (config/sberkids.ts) с меткой точки ?src: sberkids_click kind deeplink_onb|web_onb
@@ -381,7 +389,7 @@ export class ServiceOnboard {
     this.timers = [];
   }
 
-  /** предмет вылетает от кота и дугой падает в цель (корзина, копилка); done — когда долетел */
+  /** предмет вылетает от кота и дугой падает в цель (плитка витрины, копилка); done — когда долетел */
   private flyTo(svg: string, to: HTMLElement | null, cls: string, done: () => void) {
     const rr = this.h.root.getBoundingClientRect();
     const from = this.h.catPoint() ?? { x: rr.width / 2, y: rr.height * 0.35 };

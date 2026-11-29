@@ -942,7 +942,7 @@ export const TESTS = [
   // ───────────── 12. онборды в сервисы и пилот без «ласки» (продакт 26.11, docs/scenario/ONBOARDS.md) ─────────────
   {
     name: '12_onb_samokat',
-    title: 'онборд Самоката: значок «Самокат?» → кот собирает 6 продуктов в корзину → лист «Перекус от …» → «Отправить маме на оплату»',
+    title: 'онборд Самоката — витрина (29.11): значок «Самокат?» → плитки «что есть» → «Привезут быстро» → «Классно!»; без корзины и «отправить маме»',
     timeout: 300,
     async fn(t) {
       const n0 = t.server.requests.length;
@@ -951,28 +951,30 @@ export const TESTS = [
       const how = await pick(P, 'svc:samokat');
       t.note(`значок «Самокат?»: ${how}`);
       await P.must(() => window.__app.onb?.active === 'samokat', 5000, 'онборд Самоката открылся');
-      await P.must(() => window.__app.onb.cart >= 2, 15000, 'продукты летят в корзину');
-      await shot(t, P, 'onb_samokat_cart');
-      await P.must(() => window.__app.onb.stage === 'sheet', 20000, 'лист «Перекус от …»');
-      const cart = await P.ev(() => window.__app.onb.cart);
-      assert(cart === 6, `в корзине ${cart}, а не 6`);
+      await P.must(() => window.__app.onb.shown >= 2, 15000, 'плитки витрины загораются');
+      await shot(t, P, 'onb_samokat_show');
+      await P.must(() => window.__app.onb.stage === 'end', 25000, 'финал витрины');
+      const shown = await P.ev(() => window.__app.onb.shown);
+      assert(shown === 6, `плиток показано ${shown}, а не 6`);
       const head = await P.ev(() => document.querySelector('.onb-head b')?.textContent ?? '');
-      assert(/^Перекус от Добряка$/.test(head), `заголовок листа: «${head}»`);
-      await P.must(() => !!document.querySelector('.onb [data-k="send"]'), 3000, 'кнопка «Отправить маме на оплату»');
+      assert(head === 'Что есть в Самокате', `заголовок: «${head}»`);
+      const ui = await P.ev(() => document.querySelector('.onb')?.textContent ?? '');
+      assert(!/корзин|оплат|отправ|мам|пап|заказ/i.test(ui), `в онборде давление на покупку: «${ui}»`);
+      assert(!(await P.ev(() => !!document.querySelector('.onb [data-k="open_app"]'))), '«Открыть Самокат» при плейсхолдере ссылки');
+      await P.must(() => !!document.querySelector('.onb [data-k="wow"]') && !!document.querySelector('.onb [data-k="later"]'), 3000, 'кнопки «Классно!» / «Ещё посмотрю»');
       await sleep(600);
-      await shot(t, P, 'onb_samokat_sheet');
-      await P.tap('.onb [data-k="send"]');
-      await P.must(() => window.__app.onb.stage === 'sent', 3000, '«Отправить» — заглушка «покажи маме»');
-      await shot(t, P, 'onb_samokat_sent');
-      await P.tap('.onb [data-k="done"]');
+      await shot(t, P, 'onb_samokat_end');
+      await P.tap('.onb [data-k="wow"]');
       await P.must(() => !window.__app.onb.active, 3000, 'онборд закрылся');
       const said = await P.ev(() => window.__e2eTexts.filter((x) => x.sel === '.bubble .txt').map((x) => x.t));
-      for (const re of [/Это Самокат/, /собираю нам перекус/, /Отправим маме/]) assert(said.some((x) => re.test(x)), `кот не сказал ${re}: ${said.slice(-6).join(' | ')}`);
+      for (const re of [/Это Самокат/, /сколько тут всего вкусного/, /привозят быстро/i]) assert(said.some((x) => re.test(x)), `кот не сказал ${re}: ${said.slice(-6).join(' | ')}`);
+      for (const x of said) assert(!/оплат|отправим маме|покажи .*маме/i.test(x), `реплика с давлением: «${x}»`);
       await settle(P, 'после онборда', 15000);
       await sleep(800);
       const st = events(t.server, n0).filter((e) => e.name === 'onb_step' && e.props.svc === 'samokat').map((e) => e.props.step);
       t.note(`onb_step: ${st.join(' ')}`);
-      for (const k of ['open', 'hello', 'collect', 'item', 'sheet', 'send', 'done']) assert(st.includes(k), `нет шага ${k} в onb_step`);
+      for (const k of ['open', 'hello', 'show', 'item', 'fast', 'end', 'done']) assert(st.includes(k), `нет шага ${k} в onb_step`);
+      for (const k of ['collect', 'sheet', 'send']) assert(!st.includes(k), `старый шаг ${k} в onb_step`);
       for (const e of events(t.server, n0).filter((e) => e.name === 'onb_step')) assert(Object.keys(e.props ?? {}).every((k) => ['svc', 'step', 'n', 'kind', 'at', 'src'].includes(k)), `лишнее в onb_step: ${JSON.stringify(e.props)}`);
     },
   },

@@ -2,19 +2,20 @@
  * Онборды в сервисы (feature 'onb.services', docs/scenario/ONBOARDS.md): что и как кот показывает ребёнку в
  * Самокате и СберKids. Тексты, наборы и адреса — ЕДИНСТВЕННОЕ место; логика и DOM — src/ui/serviceOnboard.ts.
  *
- * TODO(Самокат): SAMOKAT_DEEPLINK — ссылка, которая открывает у родителя корзину «перекус от ребёнка» на оплату
- *   (универсальная ссылка iOS/Android или схема приложения), и какие метки источника принимает Самокат
- *   (без персональных данных: только «ar_cat», место «onb» и метка точки ?src). Пока плейсхолдер: кнопка
- *   «Отправить маме на оплату» ничего не открывает — лист честно просит показать экран маме (заглушка).
+ * Самокат — ВИТРИНА (продакт 29.11: «флоу онбординга не должен заставлять ребёнка маме корзину отправить, он должен
+ * показать что есть»): кот показывает, что есть в Самокате (снеки, фрукты, йогурты, соки, мороженое, «привезут быстро»),
+ * без корзины, без «отправить маме», без оплаты; выход — «Классно!» / «Ещё посмотрю».
+ * TODO(Самокат): SAMOKAT_DEEPLINK — ссылка, которая просто открывает Самокат (витрину, без корзины и оплаты); какие
+ *   метки источника принимает Самокат (без персональных данных: только «ar_cat», место «onb» и метка точки ?src).
+ *   Пока плейсхолдер — кнопки «Открыть Самокат» нет.
  * СберKids — существующий переход src/config/sberkids.ts (kidsTargets) с меткой точки (kidsLink).
  *
  * Реплики — голосом ElevenLabs (26.11): события onb_* в content/src/<кот>.lines.txt (у каждого кота свой текст в его
  * характере), ONB_EVENTS — какое событие у какого шага; director.serviceLine играет запись, а нет записи — пузырь
  * текстом кота. ONB_LINES — запасной текст (у события нет реплик) и список ONB_VOICE_LINES для сверки в тестах.
+ * Новые реплики витрины Самоката (29.11: onb_samokat_show/fast/wow/bye) пока без записей — пузырём текстом кота.
  */
-import type { PersonaId } from '../persona/types';
-
-export const SAMOKAT_DEEPLINK = 'TODO_SAMOKAT_DEEPLINK'; // TODO: у команды Самоката — корзина «на оплату родителю»
+export const SAMOKAT_DEEPLINK = 'TODO_SAMOKAT_DEEPLINK'; // TODO: у команды Самоката — ссылка «открыть Самокат» (без корзины и оплаты)
 
 export type SvcId = 'samokat' | 'kids';
 
@@ -24,28 +25,28 @@ export const SVC_ITEMS: { id: `svc:${SvcId}`; svc: SvcId; label: string; icon: s
   { id: 'svc:kids', svc: 'kids', label: 'СберKids', icon: 'svc_kids' },
 ];
 
-/** перекус, который кот собирает в корзину Самоката: 6 простых иконок (SVG в serviceOnboard.ts SNACK_SVG) */
-export const SNACKS: { id: string; label: string }[] = [
-  { id: 'apple', label: 'Яблоко' },
-  { id: 'banana', label: 'Банан' },
-  { id: 'yogurt', label: 'Йогурт' },
-  { id: 'juice', label: 'Сок' },
-  { id: 'cheese', label: 'Сырок' },
-  { id: 'cookie', label: 'Печенье' },
+/**
+ * витрина Самоката: что кот показывает (простые иконки — SVG в serviceOnboard.ts SHOW_SVG); последняя плитка —
+ * «Привезут быстро» (самокат), остальные — то, что дети любят
+ */
+export const SAMOKAT_SHOW: { id: string; label: string }[] = [
+  { id: 'snacks', label: 'Снеки' },
+  { id: 'fruit', label: 'Фрукты' },
+  { id: 'yogurt', label: 'Йогурты' },
+  { id: 'juice', label: 'Соки' },
+  { id: 'icecream', label: 'Мороженое' },
 ];
-
-/** «Перекус от Хулигана / Добряка / Блёстки» */
-export const FROM_CAT: Record<PersonaId, string> = { hooligan: 'Хулигана', kind: 'Добряка', glitter: 'Блёстки' };
+/** финальная плитка витрины */
+export const SAMOKAT_FAST = { id: 'fast', label: 'Привезут быстро' } as const;
 
 /** реплики кота — запасной текст пузыря (основной — событие ONB_EVENTS у кота в content) */
 export const ONB_LINES = {
   samokat: {
     hello: 'Ой! Это Самокат, у них столько вкусняшек!',
-    collect: 'Смотри, собираю нам перекус после школы!',
-    sheet: 'Готово! Отправим маме — пусть оплатит?',
-    sent: 'Ура! Мама посмотрит и оплатит.',
-    stub: 'Покажи этот экран маме — она закажет!',
-    later: 'Ладно, перекус подождёт.',
+    show: 'Смотри, сколько тут всего вкусного!',
+    fast: 'А привозят быстро — прямо к двери!',
+    wow: 'Здорово, правда? Ну что, играем дальше!',
+    later: 'Хорошо! Посмотрим ещё как-нибудь.',
   },
   kids: {
     hello: 'А это СберKids. Тут живут твои деньги и копилка!',
@@ -64,11 +65,10 @@ export const ONB_LINES = {
 export const ONB_EVENTS = {
   samokat: {
     hello: 'onb_samokat_hello',
-    collect: 'onb_samokat_collect',
-    sheet: 'onb_samokat_sheet',
-    sent: 'onb_samokat_sent',
-    stub: 'onb_samokat_stub',
-    later: 'onb_samokat_later',
+    show: 'onb_samokat_show',
+    fast: 'onb_samokat_fast',
+    wow: 'onb_samokat_wow',
+    later: 'onb_samokat_bye',
   },
   kids: {
     hello: 'onb_kids_hello',
@@ -79,7 +79,7 @@ export const ONB_EVENTS = {
   },
 } as const;
 
-/** все события онборда (13) — тест сверяет, что у каждого кота на каждое есть реплика */
+/** все события онборда (12) — тест сверяет, что у каждого кота на каждое есть реплика */
 export const ONB_VOICE_EVENTS: string[] = [
   ...Object.values(ONB_EVENTS.samokat),
   ONB_EVENTS.kids.hello, ONB_EVENTS.kids.piggy, ...ONB_EVENTS.kids.tour, ONB_EVENTS.kids.go, ONB_EVENTS.kids.later,
@@ -98,18 +98,20 @@ export const PIGGY = { coins: 5, from: 10, to: 60 } as const;
 /** тайминги, мс (×1 — как увидит ребёнок; e2e ускоряет время целиком) */
 export const ONB_MS = {
   hello: 2600,
-  /** между продуктами, которые летят в корзину */
-  snack: 520,
-  /** полёт продукта / монетки */
+  /** между плитками витрины Самоката (предмет летит от кота в свою плитку) */
+  snack: 620,
+  /** полёт предмета / монетки */
   fly: 640,
-  /** после последнего продукта — лист «Перекус от …» */
+  /** после последней плитки — следующий экран (СберKids: экскурс) */
   toSheet: 900,
+  /** Самокат: «привезут быстро» держится столько, потом — кнопки «Классно!» / «Ещё посмотрю» */
+  fast: 2400,
   coin: 560,
   /** шаг экскурса сам листается через столько, если ребёнок не нажал «Дальше» */
   tourAuto: 5200,
 } as const;
 
-/** все реплики онбордов (запасной текст) — смысл тот же, что у озвученных реплик котов (13 шт.) */
+/** все реплики онбордов (запасной текст) — смысл тот же, что у реплик котов (12 шт.) */
 export const ONB_VOICE_LINES: string[] = [
   ...Object.values(ONB_LINES.samokat),
   ONB_LINES.kids.hello, ONB_LINES.kids.piggy, ...ONB_LINES.kids.tour, ONB_LINES.kids.go, ONB_LINES.kids.later,

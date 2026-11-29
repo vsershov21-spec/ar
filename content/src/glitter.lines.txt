@@ -816,20 +816,17 @@ happy: Чуть позже! Давай ещё немного поиграем с
 ## onb_samokat_hello | clip=none
 excited: Ой! Это Самокат — у них столько вкусняшек!
 
-## onb_samokat_collect | clip=none
-happy: Смотри, собираю нам перекус после школы!
+## onb_samokat_show | clip=none
+excited: Смотри, сколько тут всего вкусного!
 
-## onb_samokat_sheet | clip=none
-happy: Готово! Отправим маме — пусть оплатит?
+## onb_samokat_fast | clip=none
+happy: А привозят быстро — прямо к двери!
 
-## onb_samokat_sent | clip=none
-excited: Ура-ура! Мама посмотрит и оплатит.
+## onb_samokat_wow | clip=none
+excited: Здорово, правда? Ну что, играем дальше!
 
-## onb_samokat_stub | clip=none
-happy: Покажи этот экран маме — она закажет!
-
-## onb_samokat_later | clip=none
-neutral: Ладно, перекус подождёт.
+## onb_samokat_bye | clip=none
+neutral: Хорошо! Посмотрим ещё как-нибудь.
 
 ## onb_kids_hello | clip=none
 excited: А это СберKids! Тут живут твои деньги и копилка!

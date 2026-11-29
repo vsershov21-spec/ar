@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Онборды в сервисы (src/ui/serviceOnboard.ts, config/onboards.ts, docs/scenario/ONBOARDS.md):
- *   Самокат — реплики кота → 6 продуктов в корзину (счётчик) → лист «Перекус от <кота>» → «Отправить маме на оплату»;
+ *   Самокат — витрина (29.11): реплики кота → предметы в плитки «что есть» → «Привезут быстро» → «Классно!» / «Ещё посмотрю»;
+ *             без корзины, «отправить маме» и оплаты; «Открыть Самокат» — только с настоящей ссылкой;
  *   СберKids — копилка (монетки, прогресс) → экскурс 3 шага → «Войти в СберKids» (существующий переход с меткой точки).
  * Каждый шаг — событие onb_step без имени ребёнка (152-ФЗ).
  */
@@ -11,7 +12,7 @@ const sent: { name: string; props: Record<string, unknown> }[] = [];
 vi.mock('../src/analytics', () => ({ track: (name: string, props: Record<string, unknown> = {}) => void sent.push({ name, props }) }));
 
 import { ServiceOnboard, type OnbHost } from '../src/ui/serviceOnboard';
-import { KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, ONB_VOICE_EVENTS, ONB_VOICE_LINES, PIGGY, SNACKS, SVC_ITEMS, withMark } from '../src/config/onboards';
+import { KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, ONB_VOICE_EVENTS, ONB_VOICE_LINES, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_SHOW, SVC_ITEMS, isPlaceholderUrl, withMark } from '../src/config/onboards';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -48,36 +49,70 @@ describe('онборд Самоката', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('реплики кота → 6 продуктов в корзину (счётчик) → лист «Перекус от Добряка» → «Отправить маме на оплату»', () => {
+  /** до кнопок финала: приветствие → плитки по одной → «Привезут быстро» */
+  const toEnd = () => vi.advanceTimersByTime(ONB_MS.hello + SAMOKAT_SHOW.length * ONB_MS.snack + ONB_MS.fly * 2 + ONB_MS.toSheet + ONB_MS.fast + 200);
+
+  it('витрина: реплики кота → плитки «что есть» загораются по одной → «Привезут быстро» → «Классно!»', () => {
     const { h, root, said } = host();
     const o = new ServiceOnboard(h);
     o.open('samokat');
     expect(o.active).toBe('samokat');
     expect(root.classList.contains('onb-on')).toBe(true);
     expect(said[0]).toBe(ONB_LINES.samokat.hello);
-    expect(o.stage).toBe('store');
+    expect(o.stage).toBe('show');
+    expect(root.querySelector('.onb-head b')?.textContent).toBe('Что есть в Самокате');
+    expect(root.querySelectorAll('.onb-tile').length).toBe(SAMOKAT_SHOW.length + 1);
+    expect(root.querySelectorAll('.onb-tile.on').length).toBe(0);
     vi.advanceTimersByTime(ONB_MS.hello + 10);
-    expect(said[1]).toBe(ONB_LINES.samokat.collect);
+    expect(said[1]).toBe(ONB_LINES.samokat.show);
     // jsdom без Web Animations: предмет «долетает» по таймеру
-    vi.advanceTimersByTime(SNACKS.length * ONB_MS.snack + ONB_MS.fly);
-    expect(o.cart).toBe(SNACKS.length);
-    expect(root.querySelector('.onb-count')?.textContent).toBe(String(SNACKS.length));
-    vi.advanceTimersByTime(ONB_MS.toSheet + 100);
-    expect(o.stage).toBe('sheet');
-    expect(root.querySelector('.onb-head b')?.textContent).toBe('Перекус от Добряка');
-    expect(root.querySelectorAll('.onb-list li').length).toBe(SNACKS.length);
-    expect(root.querySelector('[data-k="send"]')?.textContent).toBe('Отправить маме на оплату');
-    tap(root, 'send');
-    // диплинка Самоката пока нет — честная заглушка «покажи маме»
-    expect(o.stage).toBe('sent');
-    expect(said.at(-1)).toBe(ONB_LINES.samokat.stub);
-    tap(root, 'done');
+    vi.advanceTimersByTime(SAMOKAT_SHOW.length * ONB_MS.snack + ONB_MS.fly);
+    expect(o.shown).toBe(SAMOKAT_SHOW.length);
+    expect(root.querySelectorAll('.onb-tile.on').length).toBe(SAMOKAT_SHOW.length);
+    vi.advanceTimersByTime(ONB_MS.toSheet + ONB_MS.fly);
+    expect(said.at(-1)).toBe(ONB_LINES.samokat.fast);
+    expect(root.querySelector('.onb-tile.fast.on')).not.toBeNull();
+    vi.advanceTimersByTime(ONB_MS.fast + 50);
+    expect(o.stage).toBe('end');
+    expect(root.querySelector('[data-k="wow"]')?.textContent).toBe('Классно!');
+    expect(root.querySelector('[data-k="later"]')?.textContent).toBe('Ещё посмотрю');
+    tap(root, 'wow');
+    expect(said.at(-1)).toBe(ONB_LINES.samokat.wow);
     expect(o.active).toBe(null);
     expect(root.classList.contains('onb-on')).toBe(false);
-    expect(steps('samokat')).toEqual(['open', 'hello', 'collect', 'item', 'item', 'item', 'item', 'item', 'item', 'sheet', 'send', 'done']);
-    const send = sent.find((e) => e.props.step === 'send')!;
-    expect(send.props.kind).toBe('stub');
-    expect(sent.filter((e) => e.props.step === 'item').map((e) => e.props.n)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(steps('samokat')).toEqual(['open', 'hello', 'show', 'item', 'item', 'item', 'item', 'item', 'fast', 'end', 'done']);
+    expect(sent.filter((e) => e.props.step === 'item').map((e) => e.props.n)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('без давления: нет корзины, «отправить маме», оплаты; «Открыть Самокат» нет, пока ссылка — плейсхолдер', () => {
+    const { h, root } = host();
+    const o = new ServiceOnboard(h);
+    o.open('samokat');
+    const seen: string[] = [];
+    for (let i = 0; i < 40 && o.stage !== 'end'; i++) {
+      seen.push(root.textContent ?? '');
+      vi.advanceTimersByTime(500);
+    }
+    expect(o.stage).toBe('end');
+    seen.push(root.textContent ?? '');
+    for (const t of seen) expect(t).not.toMatch(/корзин|оплат|отправ|мам|пап|заказ|купи/i);
+    for (const t of Object.values(ONB_LINES.samokat)) expect(t).not.toMatch(/корзин|оплат|отправ|мам|пап|заказ|купи/i);
+    expect(isPlaceholderUrl(SAMOKAT_DEEPLINK)).toBe(true);
+    expect(root.querySelector('[data-k="open_app"]')).toBeNull();
+    expect(root.querySelector('[data-k="send"]')).toBeNull();
+  });
+
+  it('«Ещё посмотрю» — мягкий выход: реплика кота, шаг later, онборд закрывается', () => {
+    const { h, root, said } = host();
+    const o = new ServiceOnboard(h);
+    o.open('samokat');
+    toEnd();
+    expect(o.stage).toBe('end');
+    tap(root, 'later');
+    expect(said.at(-1)).toBe(ONB_LINES.samokat.later);
+    expect(o.active).toBe(null);
+    expect(steps('samokat').slice(-2)).toEqual(['later', 'close']);
+    expect(sent.at(-1)!.props.at).toBe('end');
   });
 
   it('× посреди — событие close с шагом, таймеры не срабатывают, кот возвращается на место', () => {
@@ -87,11 +122,11 @@ describe('онборд Самоката', () => {
     vi.advanceTimersByTime(ONB_MS.hello + ONB_MS.snack * 2);
     tap(root, 'close');
     expect(o.active).toBe(null);
-    const n = o.cart;
+    const n = o.shown;
     vi.advanceTimersByTime(20_000);
-    expect(o.cart).toBe(n);
+    expect(o.shown).toBe(n);
     expect(steps('samokat').at(-1)).toBe('close');
-    expect(sent.at(-1)!.props.at).toBe('store');
+    expect(sent.at(-1)!.props.at).toBe('show');
     expect(shifts.at(-1)).toBe(null);
   });
 });
@@ -151,8 +186,8 @@ describe('онборды: конфиг и аналитика без персон
     for (const t of ONB_VOICE_LINES) expect(t).not.toMatch(/глад|щекоч|обним|ласк/i);
   });
   it('озвучка: у каждого шага — событие onb_*, у каждого кота на него одна реплика без слов ласки (длина ±20 % от запасной)', () => {
-    expect(ONB_VOICE_EVENTS).toHaveLength(13);
-    expect(new Set(ONB_VOICE_EVENTS).size).toBe(13);
+    expect(ONB_VOICE_EVENTS).toHaveLength(12);
+    expect(new Set(ONB_VOICE_EVENTS).size).toBe(12);
     const ev = JSON.parse(fs.readFileSync(path.resolve('content/events.json'), 'utf8')).events as { id: string }[];
     const fallback = new Map<string, string>([
       ...Object.entries(ONB_EVENTS.samokat).map(([k, e]) => [e, ONB_LINES.samokat[k as keyof typeof ONB_LINES.samokat]] as [string, string]),
