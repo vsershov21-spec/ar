@@ -27,7 +27,10 @@ async function invariants(c: C, base: { timers: number; listeners: number }, o: 
   expect(bad, 'перебивания против правил очереди').toEqual([]);
   expect(c.maxPending(), 'очередь реплик выросла').toBeLessThanOrEqual(o.maxPending ?? 4);
   expect(c.repeats(), 'одна реплика два раза подряд').toEqual([]);
-  expect(c.quiet(), 'кот всё ещё говорит после покоя').toBe(true);
+  // своя инициатива кота в тишине (лестница тишины: «Ты тут?», «Тишина…») — не хвост бури; её начало зависит от длины
+  // реплик (имя теперь звучит только в пузыре, OPS-03 — реплики знакомства короче)
+  const cur = (c.d as unknown as { queue: { current: { event: string } | null } }).queue.current;
+  expect(c.quiet() || /^(silence|idle_chat|doze)/.test(cur?.event ?? ''), `кот всё ещё говорит после покоя (${cur?.event})`).toBe(true);
   if (o.idleClip !== false) expect(c.stuckClip(), 'клип реакции «залип»').toBeNull();
   expect(c.stuckEmotion(), 'эмоция «залипла»').toEqual([]);
   expect(c.idleWaiters(), 'висят ожидания тишины очереди').toBe(0);
