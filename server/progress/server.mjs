@@ -13,9 +13,11 @@
  *   GET    /api/progress/admin/code/:code    (Authorization: Bearer $PROGRESS_ADMIN_TOKEN) → устройства с этим кодом
  *   DELETE /api/progress/admin/code/:code    (тот же токен) → сброс всех устройств с этим кодом
  *   POST   /api/progress/event                { device, edition, name, props } → 204: событие воронки (docs/ANALYTICS.md),
+ *                                            или пачка { device, edition, src?, events: [{ name, props, ts }] } (≤ 40, OPS-10),
  *                                            только дописывается; имена и свойства — по белому списку, не больше
  *                                            LIMITS.eventsPerMin на устройство (sendBeacon, text/plain)
- *   GET    /api/progress/stats?token=…[&days=14]  (или Authorization: Bearer) → воронка по дням и редакциям
+ *   GET    /api/progress/stats[?days=14]      Authorization: Bearer <токен> → воронка по дням и редакциям
+ *                                            (токен в адресе ?token= больше не принимается: он оседал в журналах и истории)
  *   GET    /api/progress/health
  *
  * Окружение: PROGRESS_PORT (8787), PROGRESS_HOST (127.0.0.1), PROGRESS_DATA (/srv/ar-extra/progress),
@@ -37,6 +39,11 @@ export const LIMITS = {
   /** воронка: событий на устройство в минуту; тело события; хранится дней (по умолчанию как прогресс) */
   eventsPerMin: 60,
   eventBytes: 1024,
+  /** пачка событий (клиент копит 2 с): событий в пачке и байт тела */
+  batchEvents: 40,
+  batchBytes: 8 * 1024,
+  /** запросов /event в минуту с одного IP (несколько детей за одним Wi-Fi/CGNAT — отдельный лимит от общего 120) */
+  eventIpPerMin: 600,
 };
 
 /** события воронки и их свойства (тот же список — src/analytics/index.ts EVENTS/PROPS); всё прочее — 400 */
@@ -121,6 +128,7 @@ export async function createProgressServer(opts = {}) {
   const rWrite = new RateLimiter(opts.rate?.writes ?? 30, 60_000, now);
   const rAdmin = new RateLimiter(opts.rate?.admin ?? 10, 600_000, now);
   const rEvent = new RateLimiter(opts.rate?.events ?? LIMITS.eventsPerMin, 60_000, now);
+  const rEventIp = new RateLimiter(opts.rate?.eventIp ?? LIMITS.eventIpPerMin, 60_000, now);
 
   const empty = (device) => ({ device, version: 0, createdAt: now(), updatedAt: now(), resetAt: null, data: {}, sessions: [] });
   const load = (device) => {
@@ -211,11 +219,23 @@ export async function createProgressServer(opts = {}) {
     const device = String(b.device ?? '').toLowerCase();
     if (!DEVICE_RE.test(device)) throw new HttpError(400, 'device: uuid v4');
     if (typeof b.edition !== 'string' || !EDITION_RE.test(b.edition)) throw new HttpError(400, 'edition');
-    if (!FUNNEL.includes(b.name)) throw new HttpError(400, 'name');
-    if (!rEvent.hit(device)) throw new HttpError(429, 'rate limit');
-    const props = cleanProps(b.name, b.props);
-    if (typeof b.src === 'string' && SRC_RE.test(b.src)) props.src = b.src;
-    store.addEvent({ ts: now(), device, edition: b.edition, name: b.name, props });
+    const src = typeof b.src === 'string' && SRC_RE.test(b.src) ? b.src : null;
+    // пачка: неизвестные события выбрасываются по одному, лимит на устройство — по событиям (что не влезло — 429)
+    if (!Array.isArray(b.events) && JSON.stringify(b).length > LIMITS.eventBytes) throw new HttpError(413, 'event: too large');
+    const list = Array.isArray(b.events) ? b.events.slice(0, LIMITS.batchEvents) : [b];
+    if (Array.isArray(b.events) && b.events.length > LIMITS.batchEvents) throw new HttpError(413, 'events: too many');
+    const good = list.filter((e) => e && typeof e === 'object' && FUNNEL.includes(e.name));
+    if (!good.length) throw new HttpError(400, 'name');
+    let n = 0;
+    for (const e of good) {
+      if (!rEvent.hit(device)) break;
+      const props = cleanProps(e.name, e.props);
+      if (src) props.src = src;
+      store.addEvent({ ts: now(), device, edition: b.edition, name: e.name, props });
+      n++;
+    }
+    if (!n) throw new HttpError(429, 'rate limit');
+    return n;
   }
 
   /**
@@ -272,7 +292,7 @@ export async function createProgressServer(opts = {}) {
     };
   }
 
-  /** токен администратора: Authorization: Bearer … или ?token= (для ссылки со страницы /test/admin) */
+  /** токен администратора: только Authorization: Bearer … (страница /test/admin шлёт заголовок; ?token= — нет, OPS-20) */
   function checkAdmin(req, given) {
     const ip = clientIp(req);
     if (!given) {
@@ -337,16 +357,18 @@ export async function createProgressServer(opts = {}) {
       res.setHeader('Access-Control-Max-Age', '600');
       return [204, null];
     }
-    if (!rIp.hit(clientIp(req))) throw new HttpError(429, 'rate limit');
-    if (p === '/api/progress/health') return [200, { ok: true, store: store.kind, events: typeof store.addEvent === 'function' }];
+    // воронка — свой лимит с IP (OPS-10): за одним Wi-Fi несколько детей, общий лимит 120/мин съедали бы события
     if (p === '/api/progress/event') {
+      if (!rEventIp.hit(clientIp(req))) throw new HttpError(429, 'rate limit');
       if (m !== 'POST') throw new HttpError(405, 'method');
-      event(await readBody(req, LIMITS.eventBytes));
+      event(await readBody(req, LIMITS.batchBytes));
       return [204, null];
     }
+    if (!rIp.hit(clientIp(req))) throw new HttpError(429, 'rate limit');
+    if (p === '/api/progress/health') return [200, { ok: true, store: store.kind, events: typeof store.addEvent === 'function', batch: true }];
     if (p === '/api/progress/stats') {
       if (m !== 'GET') throw new HttpError(405, 'method');
-      const auth = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+      const auth = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
       checkAdmin(req, auth);
       const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days')) || 14));
       const sq = url.searchParams.get('src');

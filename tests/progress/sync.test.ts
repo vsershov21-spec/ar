@@ -229,6 +229,9 @@ describe('ProgressSync', () => {
     expect(JSON.parse(sent[0][1]).data).toEqual({ [MEM]: '{"persona":"kind"}' });
     expect(sent[1][0]).toBe(`${endpoint}/${dev}/session`);
     expect(JSON.parse(sent[1][1])).toMatchObject({ type: 'end', events: ['phase:play', 'cat:kind'] });
+    // beacon не знает ответа сервера (429 за общим IP): разница остаётся до подтверждённой записи (OPS-10)
+    expect(s.diff()).toEqual({ [MEM]: '{"persona":"kind"}' });
+    await s.flush();
     expect(s.diff()).toEqual({});
   });
 });

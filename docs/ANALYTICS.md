@@ -7,14 +7,17 @@
 ## Как устроено
 
 - Клиент — `src/analytics/index.ts`: `bootAnalytics()` в `main.ts` (после `bootProgress`), `track(name, props)` в
-  точках входа. Каждое событие — отдельный `navigator.sendBeacon('/api/progress/event', text/plain JSON)`; не ждёт
-  ответа, переживает закрытие вкладки. Не больше 400 событий за сессию.
+  точках входа. События копятся до 2 с (или 25 штук) и уходят пачкой одним `navigator.sendBeacon('/api/progress/event',
+  text/plain JSON { device, edition, src?, events: [{ name, props, ts }] })`; при уходе со страницы (pagehide, вкладка
+  скрыта) — сразу. Не ждёт ответа, переживает закрытие вкладки. Не больше 400 событий за сессию (OPS-10, 30.11).
 - Сервер — тот же сервис прогресса (`server/progress/server.mjs`): `POST /api/progress/event` → 204. Таблица
   `events(ts, device, edition, name, props)` в `progress.sqlite` (файловое хранилище — `events.jsonl`), только
   дописывается; удаляется по тому же сроку, что и прогресс (`PROGRESS_TTL_DAYS`, 90 дней).
-  Не больше 60 событий в минуту на устройство (429), тело ≤ 1 КБ (413), неизвестное событие / редакция /
-  устройство — 400. `ts` ставит сервер.
-- Сводка — `GET /api/progress/stats?token=…&days=14` (или `Authorization: Bearer …`; без токена — 401):
+  Не больше 60 событий в минуту на устройство (событие пачки — одно; что не влезло — отбрасывается, 429 если ни одно),
+  пачка ≤ 40 событий и ≤ 8 КБ, одиночное событие ≤ 1 КБ (413), неизвестное событие в пачке выбрасывается, пачка без
+  известных / неверная редакция / устройство — 400. `ts` ставит сервер. Лимит запросов `/event` с одного IP — 600/мин
+  (отдельно от общего 120/мин на остальной API): несколько детей за одним Wi-Fi/CGNAT не теряют события.
+- Сводка — `GET /api/progress/stats?days=14` с заголовком `Authorization: Bearer …` (без токена — 401; `?token=` в адресе не принимается — журналы и история браузера, OPS-20):
   `{ funnel: [...], rows: [{ day, edition, events: { name: { n, devices } } }], bySrc: [{ day, edition, src, events }], srcs: [{ src, devices }] }`,
   дни UTC, новые сверху. `bySrc` и `srcs` — разрез по метке источника из QR (добавлены 22.11, `rows` не менялись);
   `&src=<метка>` — `rows`/`bySrc` только по ней, `&src=none` — события без метки.
@@ -85,7 +88,7 @@ camera_retry) → mic_granted/mic_denied → card_search_start → card_found �
 # локально: сервис + событие + сводка
 PROGRESS_DATA=/tmp/p PROGRESS_ADMIN_TOKEN=t PROGRESS_ORIGINS=http://localhost:5173 node server/progress/server.mjs &
 curl -s -XPOST -d '{"device":"0f8fad5b-d9cb-469f-a165-70867728950e","edition":"pilot","name":"open"}' localhost:8787/api/progress/event -w '%{http_code}\n'
-curl -s 'localhost:8787/api/progress/stats?token=t'
+curl -s -H 'Authorization: Bearer t' 'localhost:8787/api/progress/stats'
 ```
 
 В браузере: `window.__analytics` (есть, только если аналитика включена), события — во вкладке Network

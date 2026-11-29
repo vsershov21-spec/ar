@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { Analytics, EVENTS, PROPS, sanitize, ENDPOINT } from '../src/analytics';
+import { Analytics, EVENTS, PROPS, sanitize, ENDPOINT, BATCH_MAX } from '../src/analytics';
 import { createProgressServer, FUNNEL, cleanProps, type ProgressServer } from '../server/progress/server.mjs';
 
 const DEV = '0f8fad5b-d9cb-469f-a165-70867728950e';
@@ -53,6 +53,27 @@ describe('аналитика: клиент', () => {
     expect(b[1].props).toEqual({ id: 'pet' });
     expect(sent.map((x) => x.body).join()).not.toMatch(/Маша|погладить/);
   });
+  it('пачка (OPS-10): события копятся и уходят одним запросом по таймеру или при flush (pagehide)', () => {
+    const sent: { url: string; body: string }[] = [];
+    let fire: (() => void) | null = null;
+    const a = new Analytics({ device: DEV, edition: 'pilot', src: 'bank1', send: (url, body) => (sent.push({ url, body }), true), now: () => 7, batch: true, schedule: (f) => (fire = f) });
+    a.track('open');
+    a.track('action', { id: 'pet', text: 'Маша' });
+    expect(sent).toHaveLength(0);
+    fire!();
+    expect(sent).toHaveLength(1);
+    const b = JSON.parse(sent[0].body);
+    expect(b).toEqual({ device: DEV, edition: 'pilot', src: 'bank1', events: [{ name: 'open', props: {}, ts: 7 }, { name: 'page_open', props: { ms: 0 }, ts: 7 }, { name: 'action', props: { id: 'pet' }, ts: 7 }, { name: 'first_action', props: { ms: 0, id: 'pet' }, ts: 7 }] });
+    a.track('card_lost', { count: 1 });
+    expect(a.flush()).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(a.flush()).toBe(true); // пусто — без запроса
+    expect(sent).toHaveLength(2);
+    // полная пачка уходит сразу
+    for (let i = 0; i < BATCH_MAX; i++) a.track('card_lost', { count: i });
+    expect(sent).toHaveLength(3);
+    expect(JSON.parse(sent[2].body).events).toHaveLength(BATCH_MAX);
+  });
 });
 
 for (const kind of ['file', 'sqlite'] as const) {
@@ -95,6 +116,20 @@ for (const kind of ['file', 'sqlite'] as const) {
       clock += 61_000;
       expect((await post({ device: DEV, edition: 'pilot', name: 'open' })).status).toBe(204);
     });
+    it('пачка событий (OPS-10): одна отправка — несколько событий; неизвестные выброшены; лимит устройства по событиям', async () => {
+      const r = await post({ device: DEV, edition: 'pilot', src: 'bank1', events: [{ name: 'open', ts: 1 }, { name: 'name_typed', props: { name: 'Маша' } }, { name: 'action', props: { id: 'pet', text: 'Маша' } }, { name: 'card_lost', props: { count: 2 } }] });
+      expect(r.status).toBe(204);
+      const rows = p.store.eventRows(0);
+      expect(rows.map((x: { name: string }) => x.name)).toEqual(['open', 'action', 'card_lost']);
+      expect(rows[1].props).toEqual({ id: 'pet', src: 'bank1' });
+      expect(JSON.stringify(rows)).not.toContain('Маша');
+      // лимит 5 в минуту на устройство: из пачки в 4 прошли 2, дальше — 429
+      expect((await post({ device: DEV, edition: 'pilot', events: [{ name: 'open' }, { name: 'open' }, { name: 'open' }, { name: 'open' }] })).status).toBe(204);
+      expect(p.store.eventRows(0)).toHaveLength(5);
+      expect((await post({ device: DEV, edition: 'pilot', events: [{ name: 'open' }] })).status).toBe(429);
+      expect((await post({ device: DEV, edition: 'pilot', events: Array(41).fill({ name: 'open' }) })).status).toBe(413);
+      expect((await post({ device: DEV2, edition: 'pilot', events: [] })).status).toBe(400);
+    });
     it('stats: 401 без токена и с неверным, с токеном — воронка по дням и редакциям', async () => {
       expect((await fetch(base + '/api/progress/stats')).status).toBe(401);
       expect((await fetch(base + '/api/progress/stats?token=nope')).status).toBe(401);
@@ -105,7 +140,9 @@ for (const kind of ['file', 'sqlite'] as const) {
       await post({ device: DEV, edition: 'lab', name: 'open' });
       clock += 86_400_000 + 3_600_000;
       await post({ device: DEV, edition: 'pilot', name: 'session_end', props: { sec: 300 } });
-      const j = await (await fetch(base + `/api/progress/stats?token=${TOKEN}`)).json();
+      // токен в адресе больше не принимается (журналы, история браузера) — только заголовок
+      expect((await fetch(base + `/api/progress/stats?token=${TOKEN}`)).status).toBe(401);
+      const j = await (await fetch(base + '/api/progress/stats', { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
       expect(j.funnel).toEqual(FUNNEL);
       expect(j.rows.map((r: { day: string; edition: string }) => `${r.day} ${r.edition}`)).toEqual(['2026-11-19 pilot', '2026-11-18 lab', '2026-11-18 pilot']);
       expect(j.rows[2].events).toEqual({ open: { n: 3, devices: 2 }, card_landed: { n: 1, devices: 1 } });

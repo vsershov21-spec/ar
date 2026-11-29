@@ -299,18 +299,18 @@ export class ProgressSync {
     await this.inflight;
   }
 
-  /** уход со страницы: последняя разница и конец сессии — sendBeacon (не ждём ответа) */
+  /**
+   * уход со страницы: последняя разница и конец сессии — sendBeacon (не ждём ответа). Beacon — «лучшая попытка»:
+   * true значит «браузер поставил в очередь», а не «сервер принял» (за общим IP мог быть 429, OPS-10). Поэтому разница
+   * синхронизированной НЕ помечается: при следующем открытии flush() отправит её снова и пометит только после 2xx
+   * (повтор той же разницы безвреден — сервер сливает ключи).
+   */
   flushBeacon() {
     if (this.loaded && this.state !== 'paused') {
       const d = this.diff();
       if (Object.keys(d).length) {
         const meta = this.readMeta()!;
-        if (this.beacon(this.url, JSON.stringify({ data: d, resetAt: meta.r, ...this.ed() }))) {
-          const s = { ...meta.s };
-          for (const [k, v] of Object.entries(d)) if (v === null) delete s[k];
-          else s[k] = v;
-          this.writeMeta({ ...meta, s });
-        }
+        this.beacon(this.url, JSON.stringify({ data: d, resetAt: meta.r, ...this.ed() }));
       }
     }
     this.sessionEnd();

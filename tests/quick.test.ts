@@ -355,13 +355,13 @@ for (const kind of ['file', 'sqlite'] as const) {
       const rows = p.store.eventRows(0);
       expect(rows.map((r) => r.props)).toEqual([{ ms: 900, early: 1, src: 'sber0451' }, { ms: 300 }, { ms: 700 }]);
       expect(Object.keys(rows[0]).sort()).toEqual(['device', 'edition', 'name', 'props', 'ts']);
-      const j = await (await fetch(`${base}/api/progress/stats?token=${TOKEN}`)).json();
+      const j = await (await fetch(`${base}/api/progress/stats`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
       expect(j.rows).toHaveLength(1);
       expect(j.bySrc.map((r: { src: string | null }) => r.src)).toEqual([null, 'sber0451']);
       expect(j.srcs).toEqual([{ src: 'sber0451', devices: 1 }]);
-      const f = await (await fetch(`${base}/api/progress/stats?token=${TOKEN}&src=sber0451`)).json();
+      const f = await (await fetch(`${base}/api/progress/stats?src=sber0451`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
       expect(Object.keys(f.rows[0].events)).toEqual(['cta_tap']);
-      const none = await (await fetch(`${base}/api/progress/stats?token=${TOKEN}&src=none`)).json();
+      const none = await (await fetch(`${base}/api/progress/stats?src=none`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
       expect(Object.keys(none.rows[0].events).sort()).toEqual(['page_open', 'splash_shown']);
     });
   });

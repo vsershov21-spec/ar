@@ -1,6 +1,9 @@
 /**
- * Воронка пилота (docs/ANALYTICS.md): маленькие события → navigator.sendBeacon → POST /api/progress/event
+ * Воронка пилота (docs/ANALYTICS.md): маленькие события → очередь → пачкой navigator.sendBeacon → POST /api/progress/event
  * (server/progress, таблица events). Редакции pilot и lab (feature 'analytics'); ?noanalytics — выключить.
+ * Пачка (OPS-10, ревью 30.11): события копятся до FLUSH_MS (2 с) или BATCH_MAX штук и уходят одним запросом
+ * { device, edition, src?, events: [{ name, props, ts }] }; при уходе со страницы (pagehide / вкладка скрыта) — сразу.
+ * Несколько детей за одним Wi-Fi больше не упираются в лимит запросов с IP. Сервер принимает и старый формат (одно событие).
  *
  * Без персональных данных: только id устройства (тот же случайный UUID, что у прогресса), редакция, имя события и
  * свойства из белого списка (числа и короткие латинские id). Имя ребёнка, речь, тексты и данные карты не уходят никогда:
@@ -121,16 +124,49 @@ export interface AnalyticsOptions {
   src?: string | null;
   /** мс от начала навигации (шаги воронки входа) */
   clock?: () => number;
+  /** копить события и слать пачкой (bootAnalytics — да; без — одно событие = один запрос, как раньше) */
+  batch?: boolean;
+  /** пачка уходит не позже, чем через столько мс (FLUSH_MS) */
+  flushMs?: number;
+  /** таймер (тесты) */
+  schedule?: (f: () => void, ms: number) => unknown;
 }
 
 export const ENDPOINT = '/api/progress/event';
+/** пачка: не дольше стольких мс и не больше стольких событий (сервер принимает до 40 и до 8 КБ) */
+export const FLUSH_MS = 2000;
+export const BATCH_MAX = 25;
+
+export interface QueuedEvent {
+  name: EventName;
+  props: Props;
+  ts: number;
+}
 
 export class Analytics {
   private n = 0;
   private once = new Set<string>();
+  private queue: QueuedEvent[] = [];
+  private timer: unknown = null;
   readonly startedAt: number;
   constructor(private o: AnalyticsOptions) {
     this.startedAt = (o.now ?? Date.now)();
+  }
+  /** отправить очередь сейчас (pagehide, скрытая вкладка, полная пачка); false — браузер не принял */
+  flush(): boolean {
+    if (this.timer && !this.o.schedule) clearTimeout(this.timer as ReturnType<typeof setTimeout>);
+    this.timer = null;
+    if (!this.queue.length) return true;
+    const events = this.queue.splice(0, BATCH_MAX);
+    const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, ...(this.o.src ? { src: this.o.src } : {}), events });
+    let ok = false;
+    try {
+      ok = this.o.send(ENDPOINT, body);
+    } catch {
+      ok = false;
+    }
+    if (this.queue.length) return this.flush() && ok;
+    return ok;
   }
   /** событие; once — только первое за сессию (open, onboarding_done, camera_granted, card_landed…) */
   track(name: EventName, props: Record<string, unknown> = {}, once = false): boolean {
@@ -141,12 +177,19 @@ export class Analytics {
     const ev = sanitize(name, props);
     if (!ev || this.n >= (this.o.max ?? 400)) return false;
     this.n++;
-    const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, name: ev.name, props: ev.props, ts: (this.o.now ?? Date.now)(), ...(this.o.src ? { src: this.o.src } : {}) });
-    let ok = false;
-    try {
-      ok = this.o.send(ENDPOINT, body);
-    } catch {
-      ok = false;
+    const ts = (this.o.now ?? Date.now)();
+    let ok = true;
+    if (this.o.batch) {
+      this.queue.push({ name: ev.name, props: ev.props, ts });
+      if (this.queue.length >= BATCH_MAX) ok = this.flush();
+      else if (!this.timer) this.timer = (this.o.schedule ?? setTimeout)(() => void this.flush(), this.o.flushMs ?? FLUSH_MS);
+    } else {
+      const body = JSON.stringify({ device: this.o.device, edition: this.o.edition, name: ev.name, props: ev.props, ts, ...(this.o.src ? { src: this.o.src } : {}) });
+      try {
+        ok = this.o.send(ENDPOINT, body);
+      } catch {
+        ok = false;
+      }
     }
     const alias = ALIAS[ev.name];
     if (alias) this.track(alias, { ms: this.o.clock?.() ?? 0, ...(ev.props.id ? { id: ev.props.id } : {}) }, true);
@@ -159,7 +202,7 @@ export class Analytics {
 }
 
 /** выключено: редакция без аналитики, ?noanalytics или нет sendBeacon (тогда track — пустой) */
-const NOOP = { track: () => false, seconds: () => 0 } as unknown as Analytics;
+const NOOP = { track: () => false, seconds: () => 0, flush: () => true } as unknown as Analytics;
 let inst: Analytics | null = null;
 
 export function analyticsEnabled(search = typeof location !== 'undefined' ? location.search : ''): boolean {
@@ -182,6 +225,7 @@ export function bootAnalytics(): Analytics {
     send: (url, body) => navigator.sendBeacon(url, new Blob([body], { type: 'text/plain' })),
     src: readSrc(location.search, store),
     clock: () => performance.now(),
+    batch: true,
   });
   (window as unknown as { __analytics: Analytics }).__analytics = inst;
   inst.track('open', {}, true);
@@ -196,9 +240,11 @@ export function bootAnalytics(): Analytics {
   }
   let ended = false;
   const end = () => {
-    if (ended) return;
-    ended = true;
-    inst!.track('session_end', { sec: inst!.seconds() });
+    if (!ended) {
+      ended = true;
+      inst!.track('session_end', { sec: inst!.seconds() });
+    }
+    inst!.flush();
   };
   addEventListener('pagehide', end);
   document.addEventListener('visibilitychange', () => {
