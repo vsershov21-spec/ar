@@ -16,7 +16,8 @@
 # — как раньше: недостающие хэшированные файлы докладываются в корень без перезаписи (cp -an).
 #
 # Проверки (OPS-05/06): сборка release → дымовой тест scripts/build/release-smoke.mjs (AR_REQUIRE_EXTRA=1 в ar.env —
-# нет Vosk/озвучки/сжатых моделей = ошибка); не прошёл — sha помечается $RCACHE/<sha>.failed, /mvp остаётся прежним.
+# нет Vosk/озвучки/сжатых моделей = ошибка) и покрытие озвучки scripts/voice/coverage.mjs --require (ВНИМАНИЕ;
+# AR_REQUIRE_COVERAGE=1 — ошибка); не прошёл — sha помечается $RCACHE/<sha>.failed, /mvp остаётся прежним.
 # После переключения симлинка — проверка по HTTP (AR_SMOKE_URL в ar.env, scripts/deploy/http-smoke.sh): не прошла —
 # симлинк назад, виновник (main или release) помечается .failed.
 #
@@ -149,6 +150,16 @@ build_release() { # $1 = sha → $RCACHE/$1 (dist сборки mvp,pilot); ко�
   AR_EDITIONS=mvp,pilot AR_MODEL_CACHE="$SRC/.cache/model-opt" npm run build || return 1
   [ -f dist/mvp/index.html ] || { echo "release: нет dist/mvp/index.html"; return 1; }
   smoke "$RSRC/dist" "$sha" || { echo "release $sha: дымовой тест не прошёл"; return 1; }
+  # покрытие озвучки (MECH-05, scripts/voice/coverage.mjs): шаг диалога без записи — кот «говорит пузырём» без голоса.
+  # По умолчанию — ВНИМАНИЕ в журнал (алерт ar-monitor); AR_REQUIRE_COVERAGE=1 — сборка не выкатывается
+  if [ -f scripts/voice/coverage.mjs ] && [ "${AR_REQUIRE_EXTRA:-0}" = 1 ]; then
+    local cov=0
+    node scripts/voice/coverage.mjs --require --manifest dist/mvp/voice/el/manifest.json | tail -n 15 || cov=$?
+    if [ "$cov" != 0 ]; then
+      echo "$(date -Is) ВНИМАНИЕ: покрытие озвучки release $sha — код $cov (1 — шаг диалога без записи, 2 — нет манифеста)"
+      [ "${AR_REQUIRE_COVERAGE:-0}" = 1 ] && return 1
+    fi
+  fi
   rm -rf "$out.tmp" && mkdir -p "$out.tmp" && cp -a dist/. "$out.tmp/" || return 1
   touch "$out.tmp/.ok" && rm -rf "$out" && mv "$out.tmp" "$out" || return 1
   # кэш: 3 последних сборки + та, что сейчас на /mvp (откат на неё — без пересборки); метки неудач старше 14 дней

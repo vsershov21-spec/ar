@@ -166,6 +166,22 @@ curl -sI https://ar.vershov.com/mvp/ | grep -iE 'strict-transport|nosniff|referr
 Ждём: `ИТОГ: OK`, пять заголовков. Журнал запросов Caddy остаётся выключенным; если его включат — `/voice/*` и
 `/mvp/voice/*` в него не пишутся (`log_skip`).
 
+**2б. Стереть следы имён детей в журналах (OPS-03/20).** До 30.11 клиент запрашивал `/voice/el/<кот>/<кот>.slot.name.<Имя>.<хэш>.mp3`
+(имя в адресе) вместе с cookie id устройства. Если журнал запросов где-то вёлся — найти и удалить:
+
+```bash
+grep -rlE 'slot(\.|%2E)name' /var/log/caddy /var/log/nginx /var/log/*.log 2>/dev/null | tee /root/name-logs.txt
+# посмотреть список; если там только журналы запросов сайта — удалить:
+xargs -r shred -u < /root/name-logs.txt; rm -f /root/name-logs.txt
+journalctl -u caddy --no-pager 2>/dev/null | grep -cE 'slot(\.|%2E)name'      # 0 — в журнале systemd ничего нет
+```
+Если последняя команда > 0: журнал systemd нельзя почистить выборочно — `journalctl --rotate && journalctl --vacuum-time=1d`
+(удалит архивы журнала всех сервисов старше суток; решение за владельцем). Бэкапы чистки имён прогресса старше недели:
+`find /opt/ar-progress -maxdepth 1 -name 'bak-names.*' -mtime +7 -exec shred -u {} \; 2>/dev/null; ls /opt/ar-progress`.
+Файлы слотов имени из старых сборок пропадут сами: новые сборки их не публикуют (pull-server-voice, OPS-03), старые
+релизы `/srv/ar/releases` вытесняются (5 последних); сразу — `find /srv/ar/releases /srv/ar/release-dist -path '*voice/el/*' -name '*.slot.name.*' -delete`
+после шага 4 и первого нового выпуска.
+
 **3. `/etc/ar/ar.env`: громкий отказ без озвучки/Vosk и HTTP-проверка (OPS-05/06)**
 
 ```bash
@@ -178,10 +194,11 @@ cp -a /etc/ar/ar.env /etc/ar/ar.env.bak.$(date +%s)
 grep -q '^AR_REQUIRE_EXTRA=' /etc/ar/ar.env || cat >> /etc/ar/ar.env <<'EOF'
 AR_REQUIRE_EXTRA=1
 AR_MIN_VOICE=200
+AR_REQUIRE_COVERAGE=0
 AR_SMOKE_URL=https://ar.vershov.com
 AR_SMOKE_RESOLVE=ar.vershov.com:443:127.0.0.1
 EOF
-nano /etc/ar/ar.env      # AR_MIN_VOICE=<90 % от N>
+nano /etc/ar/ar.env      # AR_MIN_VOICE=<90 % от N>; AR_REQUIRE_COVERAGE=1 — не выкатывать сборку, где шаг диалога без записи
 cat /etc/ar/ar.env
 ```
 
@@ -220,7 +237,8 @@ cd /root/ar-apply && REF=$REF nohup bash scripts/deploy/pilot-setup.sh >/tmp/pil
 sleep 25; cat /tmp/pilot-setup.log | tail -15
 curl -s https://ar.vershov.com/api/progress/health; echo
 ```
-Ждём: `"ok":true`, `"batch":true`. Caddy pilot-setup не трогает (блок каноничный). **Этот шаг — до выпуска нового
+Ждём: `"ok":true`, `"batch":true`. Сервис теперь не хранит и ключи, похожие на имя (`sber-ar-cat:childName`, строкой),
+и чистит без предела глубины (OPS-21), в том числе в старых записях при чтении. Caddy pilot-setup не трогает (блок каноничный). **Этот шаг — до выпуска нового
 release:** новый клиент шлёт события пачками, старый сервис их отвергнет (400).
 
 **7. ar-auto: код с окном тишины и подтверждением (OPS-12)**
@@ -248,6 +266,9 @@ systemctl cat ar-update.service | grep -v '^#' > /tmp/u.cur; grep -v '^#' /root/
 tail -n 30 /srv/ar/update.log        # «release-smoke: OK», «/mvp ← release <sha> (свой снимок ассетов)», http-smoke OK
 curl -s https://ar.vershov.com/mvp/ar-release.json; echo     # "selfContained": true
 ```
+Покрытие озвучки: в журнале нет «ВНИМАНИЕ: покрытие озвучки» (иначе — какие шаги без записи, `node scripts/voice/coverage.mjs`).
+Приватность: `bash /root/ar-apply/scripts/deploy/voice-headers.sh` → «слотов имени в манифесте: 0»; cookie id устройства —
+только `Path=/api/` (в Safari: Настройки сайта → cookie; старый `Path=/` удаляется при первом открытии).
 Затем репетиция отката (раздел 3, «Репетиция») и чек-лист на iPhone. Первое открытие /mvp на телефоне после этого
 выпуска скачает Vosk заново (новый адрес `/mvp/models/…`), дальше — из кэша.
 
