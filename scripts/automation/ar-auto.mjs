@@ -226,11 +226,50 @@ export function pickNext(jobs, recs, lane, day) {
     const r = recs[job.id];
     if (!r) return job;
     if (FINAL.has(r.status)) continue;
-    if (r.status === 'deferred') return r.deferKind === 'busy' || r.deferredDay !== day ? job : null;
+    if (r.status === 'deferred') return r.deferKind === 'busy' || r.deferKind === 'gate' || r.deferredDay !== day ? job : null;
     return null; // queued/running — ждём
   }
   return null;
 }
+
+// ── пилот (OPS-12, ревью 30.11): окно тишины и подтверждение человеком ──
+/**
+ * Скрипты, которые трогают Caddy, сервис прогресса или ar-update (перезапуск/reload во время пилота = ребёнок видит
+ * обрыв): только с подтверждением владельца на сервере — id задачи строкой в /etc/ar-auto.allow (AUTO_ALLOW_FILE,
+ * файл root:root 0600; пушащий в main его не подделает). AUTO_APPROVAL=0 в /etc/ar-auto.env — выключить требование.
+ */
+export const SENSITIVE_SCRIPT_RE = /^scripts\/deploy\/(caddy-[\w-]*|pilot-setup|lab-setup|progress-[\w-]*|release-setup)\.sh$/;
+/** только чтение: идут и в окно тишины */
+export const READONLY_SCRIPT_RE = /^scripts\/deploy\/(release-check|voice-headers|http-smoke)\.sh$/;
+/** «09-20» / «9-20,22-23» → [[9,20],[22,23]] (часы [от, до), местное время AUTO_QUIET_TZ, по умолчанию Europe/Moscow) */
+export function parseQuiet(v) {
+  const out = [];
+  for (const part of String(v ?? '').split(',')) {
+    const m = /^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/.exec(part);
+    if (m && +m[1] <= 24 && +m[2] <= 24 && +m[1] !== +m[2]) out.push([+m[1], +m[2]]);
+  }
+  return out;
+}
+export function hourIn(d, tz = 'Europe/Moscow') {
+  try {
+    return Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: tz }).format(d));
+  } catch {
+    return d.getUTCHours();
+  }
+}
+export const inQuiet = (h, ranges) => ranges.some(([a, b]) => (a < b ? h >= a && h < b : h >= a || h < b));
+/**
+ * можно ли запускать задачу сейчас → { ok: true } | { ok: false, why }
+ * quiet — окна тишины (parseQuiet), allow — id подтверждённых задач, approval — требовать подтверждение
+ */
+export function gate(job, { date = new Date(), quiet = [], tz = 'Europe/Moscow', allow = new Set(), approval = true } = {}) {
+  const ro = job.kind === 'status' || (job.kind === 'script' && READONLY_SCRIPT_RE.test(job.path ?? ''));
+  if (approval && job.kind === 'script' && SENSITIVE_SCRIPT_RE.test(job.path ?? '') && !allow.has(job.id))
+    return { ok: false, why: `${job.path} трогает Caddy/прогресс/ar-update — нужно подтверждение: id «${job.id}» строкой в /etc/ar-auto.allow` };
+  if (!ro && quiet.length && inQuiet(hourIn(date, tz), quiet)) return { ok: false, why: `окно тишины пилота (${quiet.map(([a, b]) => `${a}–${b}`).join(', ')} ${tz}) — задача ждёт` };
+  return { ok: true };
+}
+export const parseAllow = (text) => new Set(String(text ?? '').split(/\r?\n/).map((l) => l.replace(/#.*/, '').trim()).filter((l) => ID_RE.test(l)));
 
 /** маскирует секреты: точные значения и типовые форматы ключей */
 export function redact(text, secrets = []) {
@@ -1243,11 +1282,29 @@ async function tickLocked() {
   }
   const day = dayOf();
   const started = [];
+  const quiet = parseQuiet(ENV.AUTO_QUIET_HOURS ?? process.env.AUTO_QUIET_HOURS);
+  const tz = ENV.AUTO_QUIET_TZ || 'Europe/Moscow';
+  let allow = new Set();
+  try {
+    allow = parseAllow(fs.readFileSync(ENV.AUTO_ALLOW_FILE || '/etc/ar-auto.allow', 'utf8'));
+  } catch {
+    /* нет файла — ничего не подтверждено */
+  }
+  const approval = (ENV.AUTO_APPROVAL ?? '1') !== '0';
   for (const kind of LANES) {
     if (workerActive(kind)) continue;
     const job = pickNext(jobs, recs, kind, day);
     if (!job) continue;
     const prev = recs[job.id];
+    const g = gate(job, { quiet, tz, allow, approval });
+    if (!g.ok) {
+      if (prev?.status !== 'deferred' || prev.reason !== g.why) {
+        saveRec({ ...(prev ?? {}), id: job.id, job, sha, status: 'deferred', deferKind: 'gate', reason: g.why, queuedAt: prev?.queuedAt ?? now() });
+        dirty();
+        say(`отложено: ${job.id} — ${g.why}`);
+      }
+      continue;
+    }
     const rec = { ...(prev ?? {}), id: job.id, job, sha, status: 'queued', queuedAt: prev?.queuedAt ?? now() };
     saveRec(rec);
     if (spawnWorker(kind, job.id)) started.push(kind), say(`запущено: ${job.id} (${kind})`);

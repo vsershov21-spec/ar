@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import {
   validateJob, validateQueue, pickNext, laneOf, redact, scriptAllowed, globToRe, scriptArgsPolicy, scriptEnv, refStatusOk,
-  auditPick, keepHeaders, manifestCount, secretLike, ARG_RE, LANES, FINAL,
+  auditPick, keepHeaders, manifestCount, secretLike, ARG_RE, LANES, FINAL, gate, parseQuiet, parseAllow, inQuiet, hourIn,
   // @ts-expect-error — .mjs без типов (серверный скрипт без зависимостей)
 } from '../scripts/automation/ar-auto.mjs';
 // @ts-expect-error — .mjs без типов
@@ -214,3 +214,37 @@ describe('enqueue.mjs', () => {
     expect(() => addToQueue(q, buildJob(parseCli(['script', 'scripts/automation/install.sh']), SHA, new Set()))).toThrow(/белом списке/);
   });
 });
+
+describe('ar-auto: пилот — окно тишины и подтверждение (OPS-12)', () => {
+  const job = (o: J) => validateJob(sc(o)).job;
+  it('скрипты Caddy / прогресса / ar-update — только с id в /etc/ar-auto.allow', () => {
+    for (const p of ['scripts/deploy/caddy-encode.sh', 'scripts/deploy/caddy-install.sh', 'scripts/deploy/pilot-setup.sh', 'scripts/deploy/progress-handle.sh', 'scripts/deploy/release-setup.sh']) {
+      const j = job({ path: p });
+      expect(gate(j).ok, p).toBe(false);
+      expect(gate(j).why).toMatch(/ar-auto\.allow/);
+      expect(gate(j, { allow: parseAllow('# подтверждено\ns1  \n') }).ok, p).toBe(true);
+      expect(gate(j, { approval: false }).ok).toBe(true);
+    }
+    expect(gate(job({ path: 'scripts/deploy/release-check.sh' })).ok).toBe(true);
+    expect(gate(job({ path: 'scripts/deploy/mirror-props.sh' })).ok).toBe(true);
+  });
+  it('окно тишины: в часы пилота задачи ждут, проверки только для чтения — идут', () => {
+    const q = parseQuiet('09-20, 22-2, bad, 5-5');
+    expect(q).toEqual([[9, 20], [22, 2]]);
+    expect(inQuiet(10, q)).toBe(true);
+    expect(inQuiet(21, q)).toBe(false);
+    expect(inQuiet(1, q)).toBe(true);
+    const noon = new Date('2026-12-01T09:00:00Z'); // 12:00 МСК
+    expect(hourIn(noon, 'Europe/Moscow')).toBe(12);
+    const allow = parseAllow('s1');
+    expect(gate(job({ path: 'scripts/deploy/caddy-encode.sh' }), { date: noon, quiet: q, allow }).why).toMatch(/окно тишины/);
+    expect(gate(job({ path: 'scripts/deploy/release-check.sh' }), { date: noon, quiet: q }).ok).toBe(true);
+    expect(gate(validateJob({ id: 'st', kind: 'status' }).job, { date: noon, quiet: q }).ok).toBe(true);
+    expect(gate(job({ path: 'scripts/deploy/caddy-encode.sh' }), { date: new Date('2026-12-01T18:30:00Z'), quiet: q, allow }).ok).toBe(true);
+  });
+  it('отложенная окном задача снова берётся следующим тиком (pickNext)', () => {
+    const j = job({});
+    expect(pickNext([j], { s1: { status: 'deferred', deferKind: 'gate', deferredDay: '2026-01-01' } }, 'ops', '2026-01-01')).toBe(j);
+  });
+});
+
