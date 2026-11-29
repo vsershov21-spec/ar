@@ -1,0 +1,105 @@
+# Каноничный блок сайта ar.vershov.com (OPS-13, ревью 30.11). Ставит scripts/deploy/caddy-install.sh: заменяет ТОЛЬКО
+# блок `ar.vershov.com { … }` в /etc/caddy/Caddyfile (другие сайты не трогаются), с бэкапом, `caddy validate`,
+# проверками curl и откатом. Собран из наслоившихся правок (pilot-setup, lab-setup, progress-handle, caddy-encode,
+# caddy-static) — с этого файла они больше не нужны. Корень сайта @@ROOT@@ скрипт берёт из текущего блока.
+# Проверка локально: bash scripts/deploy/caddy-install.sh --test (свой Caddy на 127.0.0.1, фиктивный релиз).
+ar.vershov.com {
+	# canonical: server/caddy/ar.vershov.com.caddy (scripts/deploy/caddy-install.sh) — правки только там
+	root * @@ROOT@@
+
+	# ── заголовки безопасности (OPS-14): для всего сайта и API ──
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		X-Frame-Options "DENY"
+		# CSP пока только «отчётом» (браузер пишет нарушения в консоль, ничего не блокирует): wasm (basis, Vosk),
+		# воркеры (карта, эхо — свои файлы; Vosk — из blob:), инлайн-заставка быстрого входа. Включать
+		# (Content-Security-Policy без -Report-Only) — после недели без нарушений на iPhone/Android (docs/RUNBOOK.md).
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		-Server
+	}
+
+	# ── журнал запросов: по умолчанию ВЫКЛЮЧЕН (приватность, OPS-03). Если включить `log { … }`, озвучка не пишется:
+	# в адресе слота имени — имя ребёнка (/voice/el/<кот>/<кот>.slot.name.<Имя>.<хэш>.mp3) ──
+	log_skip /voice/*
+	log_skip /mvp/voice/*
+	log_skip /lab/voice/*
+
+	# ── сжатие (caddy-encode.sh): текст + модели/движения (.glb), wasm, ktx2; mp3 не жмём ──
+	encode {
+		zstd
+		gzip 6
+		minimum_length 1024
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/manifest+json*
+			header Content-Type application/javascript*
+			header Content-Type application/x-javascript*
+			header Content-Type application/xml*
+			header Content-Type application/wasm*
+			header Content-Type image/svg+xml*
+			header Content-Type font/*
+			header Content-Type model/gltf-binary*
+			header Content-Type model/gltf+json*
+			header Content-Type image/ktx2*
+			header Content-Type application/octet-stream*
+		}
+	}
+
+	# ── редакции: /lab и /mvp (pilot) — SPA-фолбэк на свой index.html, кроме статики ──
+	redir /lab /lab/ 308
+	redir /mvp /mvp/ 308
+	@arStaticPath path /assets/* /mvp/assets/* /lab/assets/* /test/assets/* /models/* /sounds/* /video/* /targets/* /stickers/* /voice/* /personas/* /mvp/models/* /mvp/sounds/* /mvp/video/* /mvp/targets/* /mvp/stickers/* /mvp/voice/* /mvp/personas/* *.js *.mjs *.css *.map *.glb *.gltf *.bin *.wasm *.ktx2 *.mind *.gz *.mp3 *.m4a *.wav *.webm *.mp4 *.webp *.png *.jpg *.json *.txt
+	@lab {
+		path /lab/*
+		not path /lab/assets/*
+		not path_regexp [.](js|mjs|css|map|glb|gltf|bin|wasm|ktx2|mind|gz|mp3|m4a|wav|webm|mp4|webp|png|jpg|json|txt)$
+	}
+	rewrite @lab /lab/index.html
+	@pilot {
+		path /mvp/*
+		not path /mvp/assets/* /mvp/models/* /mvp/sounds/* /mvp/video/* /mvp/targets/* /mvp/stickers/* /mvp/voice/* /mvp/personas/*
+		not path_regexp [.](js|mjs|css|map|glb|gltf|bin|wasm|ktx2|mind|gz|mp3|m4a|wav|webm|mp4|webp|png|jpg|json|txt)$
+	}
+	rewrite @pilot /mvp/index.html
+
+	# ── API прогресса и воронки (server/progress) ──
+	handle /api/progress/* {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	# ── статика терминальная (caddy-static.sh, PERF-02): нет файла → 404 no-store, никакого HTML ──
+	handle @arStaticPath {
+		# immutable — только существующим файлам с хэшем в имени
+		@arHashed {
+			path_regexp arHashed ^/((mvp|lab|test)/)?assets/|^/(mvp/)?models/(v2/|props/)?opt/|^/(mvp/)?voice/el/.+[.]mp3$
+			file
+		}
+		header @arHashed Cache-Control "public, max-age=31536000, immutable"
+		# манифесты и прочий JSON (озвучка, клипы Meshy, sfx, видео, ar-status, ar-release) — всегда ревалидировать (OPS-16)
+		@arJson {
+			path *.json
+			file
+		}
+		header @arJson Cache-Control "no-cache"
+		# остальные существующие файлы без хэша (модели без хэша, Vosk, звуки, видео, мишени) — сутки + ETag
+		@arPlain {
+			not path_regexp ^/((mvp|lab|test)/)?assets/|^/(mvp/)?models/(v2/|props/)?opt/|^/(mvp/)?voice/el/.+[.]mp3$|[.]json$
+			file
+		}
+		header @arPlain Cache-Control "public, max-age=86400"
+		@arMissing not file
+		header @arMissing Cache-Control "no-store"
+		file_server
+	}
+
+	# ── страницы: HTML без кэша (телефон ревалидирует при каждом открытии) ──
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} {path}/index.html /index.html
+		file_server
+	}
+}

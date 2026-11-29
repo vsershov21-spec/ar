@@ -1,0 +1,19 @@
+# Мониторинг ar.vershov.com (OPS-09): server/monitor/ar-monitor.sh раз в 5 мин, алерты — в /etc/ar/monitor.env
+# (Telegram / почта / свой хук; токены только там, в репозитории их нет).
+[Unit]
+Description=ar-monitor: сайт, /mvp, API, update.log, диск, TLS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vershov-commander
+Group=vershov-commander
+EnvironmentFile=-/etc/ar/monitor.env
+ExecStart=/usr/local/bin/ar-monitor.sh
+TimeoutStartSec=3min
+Nice=5
+ProtectSystem=full
+ReadWritePaths=/srv/ar
+PrivateTmp=true
+NoNewPrivileges=true

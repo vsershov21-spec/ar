@@ -3,6 +3,7 @@
 # Запуск в фоне: nohup bash /tmp/progress-route.sh >/tmp/progress-route.log 2>&1 &
 set -u
 CF=/etc/caddy/Caddyfile
+if grep -q "canonical: server/caddy" "$CF" 2>/dev/null; then echo "блок ar.vershov.com каноничный (server/caddy/ar.vershov.com.caddy) — правки Caddy только через scripts/deploy/caddy-install.sh"; exit 0; fi
 BAK="$CF.bak.$(date +%s)"; cp "$CF" "$BAK"
 echo "=== $(date -Is) progress-route ==="
 echo "--- до: строки про try_files / progress / api ---"

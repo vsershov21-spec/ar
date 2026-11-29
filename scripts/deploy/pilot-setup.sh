@@ -36,7 +36,8 @@ echo "PROGRESS local: $(curl -s http://127.0.0.1:8787/api/progress/health)"
 
 # 2) Caddy
 BAK="$CF.bak.$(date +%s)"; cp "$CF" "$BAK"
-if grep -q 'редакция pilot' "$CF"; then echo "CADDY: /mvp уже прописан"
+if grep -q "canonical: server/caddy" "$CF"; then echo "CADDY: блок каноничный (scripts/deploy/caddy-install.sh) — не трогаю"
+elif grep -q 'редакция pilot' "$CF"; then echo "CADDY: /mvp уже прописан"
 else
   SNIP=$(mktemp)
   printf '%s\n' \

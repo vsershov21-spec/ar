@@ -1,0 +1,12 @@
+# Эталон: /etc/systemd/system/ar-update.timer — опрос GitHub раз в 2 мин.
+# Пауза на время разбирательства — не stop таймера (нужен root), а файл /srv/ar/HOLD (docs/RUNBOOK.md).
+[Unit]
+Description=ar-update раз в 2 минуты
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

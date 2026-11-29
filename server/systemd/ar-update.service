@@ -1,0 +1,22 @@
+# Эталон юнита (OPS-13, ревью 30.11): /etc/systemd/system/ar-update.service на swe. Секретов нет.
+# Сверить с сервером: systemctl cat ar-update.service | diff - server/systemd/ar-update.service (docs/RUNBOOK.md SERVER_APPLY).
+[Unit]
+Description=ar.vershov.com: main → / и /lab, ветка release → /mvp (server/ar-update/ar-update.sh)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vershov-commander
+Group=vershov-commander
+ExecStart=/usr/local/bin/ar-update.sh
+# сборка не должна мешать отдаче сайта: ниже приоритет CPU и диска
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=45min
+UMask=0022
+# /srv/ar — релизы и кэш, /srv/ar-extra — только чтение (озвучка, Vosk, клипы Meshy)
+ProtectSystem=full
+ReadWritePaths=/srv/ar
+PrivateTmp=true
+NoNewPrivileges=true

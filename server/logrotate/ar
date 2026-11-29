@@ -1,0 +1,12 @@
+# /etc/logrotate.d/ar (OPS-19): журнал сборок и мониторинга. copytruncate — ar-update пишет через `exec >>`.
+/srv/ar/update.log /srv/ar/monitor.log {
+	weekly
+	rotate 8
+	maxsize 20M
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+	su vershov-commander vershov-commander
+}

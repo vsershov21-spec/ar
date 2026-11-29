@@ -27,7 +27,8 @@
 | `/personas/` | JSON характеров | обычный |
 | `index.html` | | **без кэша** |
 
-Правила Caddy — `scripts/deploy/caddy-static.sh` (PERF-02, задачей ar-auto): статика **терминальная** — нет файла →
+Правила Caddy с 30.11 — каноничный блок `server/caddy/ar.vershov.com.caddy`, ставит `scripts/deploy/caddy-install.sh`
+(diff → validate → reload → проверки → откат; прежние awk-скрипты ниже после него ничего не делают). Исторически — `scripts/deploy/caddy-static.sh` (PERF-02, задачей ar-auto): статика **терминальная** — нет файла →
 404 с `no-store` (никакого HTML вместо JS/GLB); `immutable` на год — только **существующим** файлам с хэшем в имени
 (`/assets`, `/mvp/assets`, `/lab/assets`, `/test/assets`, `/models/opt`, `/voice/el/*.mp3`); файлы без хэша
 (`/models/*.glb`, Vosk, звуки, видео, маркеры) — `max-age=86400` с ревалидацией; HTML — `no-cache`.
@@ -92,6 +93,8 @@ Meshy / Tripo / ElevenLabs запускаются на swe по очереди `
 - Лог сборок на сервере: `/srv/ar/update.log`.
 - Релизы: `/srv/ar/releases/<main>-r<release>` (без ветки release — `<main>`), текущий — симлинк `/srv/ar/current`;
   кэш сборок release — `/srv/ar/release-dist/<sha>`, рабочая копия — `/srv/ar/repo-release`.
+- **Откат /mvp — [RUNBOOK.md](RUNBOOK.md) «Откат»** (с 30.11: `ar-rollback prev` на сервере или
+  `npm run release:rollback`; файл `/srv/ar/HOLD` держит ручное состояние). Ниже — прежний ручной способ для корня:
 - **Откат** — переключить симлинк на прошлый релиз:
   ```bash
   ls -1t /srv/ar/releases | head                # найти прошлый

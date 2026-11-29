@@ -25,6 +25,7 @@
 # DRY=1 — показать блок сайта и проверить новый файл `caddy validate`, без записи и reload (DRY_OUT=<файл> — сохранить его).
 set -u
 CF=${CF:-/etc/caddy/Caddyfile}
+if grep -q "canonical: server/caddy" "$CF" 2>/dev/null; then echo "блок ar.vershov.com каноничный (server/caddy/ar.vershov.com.caddy) — правки Caddy только через scripts/deploy/caddy-install.sh"; exit 0; fi
 H=${H:-https://ar.vershov.com}
 SITE='ar.vershov.com'
 POOL=${POOL:-/srv/ar/asset-pool}
