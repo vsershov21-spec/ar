@@ -931,6 +931,10 @@ export class App {
       },
       shift: (free) => this.setShiftArea(free),
       showSheet: (url) => this.ui.showKids(true, url),
+      emote: (face, ms) => (d.character as Character & { setEmotion?: (n: string, w?: number, ms?: number) => void })?.setEmotion?.(face, 1, ms ?? 1500),
+      burst: (x, y, n) => this.fx.burst(x, y, d.persona.palette?.fx, n),
+      // уровень качества ниже high (ui/perf.css perf-noblur) — анимаций онборда меньше
+      lite: () => document.documentElement.classList.contains('perf-noblur'),
       src: () => readSrc(location.search, store),
       log: (s) => d.log(s),
     });

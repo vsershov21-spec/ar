@@ -18,7 +18,7 @@
  */
 import './onboard.css';
 import { track } from '../analytics';
-import { KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_FAST, SAMOKAT_SHOW, isPlaceholderUrl, withMark, type SvcId } from '../config/onboards';
+import { KIDS_TOUR, KIDS_TOUR_FUN, ONB_EVENTS, ONB_LINES, ONB_MS, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_FAST, SAMOKAT_SHOW, SAMOKAT_TAP, isPlaceholderUrl, withMark, type SvcId } from '../config/onboards';
 import type { PersonaId } from '../persona/types';
 import { goKids, openTab } from './kidsOffer';
 
@@ -44,6 +44,12 @@ export interface OnbHost {
   shift(free: { top: number; bottom: number; left: number; right: number } | null): void;
   /** не открылось окно — лист со ссылкой СберKids (ui.showKids) */
   showSheet(url: string): void;
+  /** эмоция лица кота (content/face.json пресет: happy, excited, surprised, proud…) на ms */
+  emote?(face: string, ms?: number): void;
+  /** искры слоя эффектов в экранной точке (частиц — сколько разрешит бюджет уровня качества, src/core/perf.ts) */
+  burst?(x: number, y: number, n: number): void;
+  /** слабый телефон (уровень качества mid/low/min — класс perf-noblur): анимаций и искр меньше */
+  lite?(): boolean;
   /** метка точки из QR (?src, src/analytics readSrc) */
   src(): string | null;
   log?(s: string): void;
@@ -66,6 +72,22 @@ const TOUR_SVG: Record<string, string> = {
 };
 const KIDS_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#21a038"/><path d="M7 12.5l3.2 3.2L17.5 8.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const SAMOKAT_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#ff335f"/><path d="M7 16.5h6.2l2.4-8h2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.5" cy="16.5" r="1.6" fill="#fff"/><circle cx="16" cy="16.5" r="1.6" fill="#fff"/></svg>';
+
+/** реакции кота на плитки витрины (клип тела content/animations.json, эмоция лица content/face.json); пусто — только лицо */
+const SHOW_REACT: { clip?: string; face?: string }[] = [
+  { face: 'happy' },
+  { clip: 'tail_wag', face: 'smile_big' },
+  { face: 'surprised' },
+  { clip: 'laugh', face: 'laugh' },
+  { clip: 'jump', face: 'excited' },
+];
+/** реакции на нажатую плитку в финале витрины */
+const TAP_REACT: { clip: string; face: string }[] = [
+  { clip: 'laugh', face: 'laugh' },
+  { clip: 'tail_wag', face: 'happy' },
+  { clip: 'jump', face: 'excited' },
+  { clip: 'proud', face: 'smile_big' },
+];
 
 export type OnbStage = 'show' | 'end' | 'piggy' | 'tour' | 'go';
 
@@ -159,10 +181,12 @@ export class ServiceOnboard {
   }
 
   // ───────────── Самокат: витрина ─────────────
-  private tilesHtml(lit: number) {
+  /** плитки витрины; tap — плитки-кнопки (финал: нажми — кот расскажет) */
+  private tilesHtml(lit: number, tap = false) {
     const all = [...SAMOKAT_SHOW, SAMOKAT_FAST];
-    return `<div class="onb-show">${all
-      .map((t, i) => `<span class="onb-tile${t.id === SAMOKAT_FAST.id ? ' fast' : ''}${i < lit ? ' on' : ''}" data-s="${t.id}"><i>${i < lit ? SHOW_SVG[t.id] ?? '' : ''}</i><b>${t.label}</b></span>`)
+    const tag = tap ? 'button' : 'span';
+    return `<div class="onb-show${tap ? ' tap' : ''}">${all
+      .map((t, i) => `<${tag}${tap ? ` type="button" data-k="tile:${t.id}" aria-label="${t.label}"` : ''} class="onb-tile${t.id === SAMOKAT_FAST.id ? ' fast' : ''}${i < lit ? ' on' : ''}" data-s="${t.id}"><i>${i < lit ? SHOW_SVG[t.id] ?? '' : ''}</i><b>${t.label}</b></${tag}>`)
       .join('')}</div>`;
   }
 
@@ -173,10 +197,12 @@ export class ServiceOnboard {
       ${this.tilesHtml(0)}`);
     this.say(L.hello, ONB_MS.hello + 400, E.hello);
     this.h.clip('surprised');
+    this.h.emote?.('excited', 2200);
     this.step('hello');
     this.later(ONB_MS.hello, () => {
       this.say(L.show, SAMOKAT_SHOW.length * ONB_MS.snack + ONB_MS.fly + 900, E.show);
       this.h.clip('point_button');
+      this.h.emote?.('happy', 3000);
       this.step('show');
       SAMOKAT_SHOW.forEach((t, i) => this.later(i * ONB_MS.snack, () => this.showTile(t.id, i)));
     });
@@ -188,7 +214,12 @@ export class ServiceOnboard {
     this.flyTo(SHOW_SVG[id] ?? '', to, 'onb-snack', () => {
       this.count++;
       this.lightTile(to, id);
+      this.sparkle(to, 6);
       this.h.sound('pop_soft');
+      // кот живо реагирует на каждую находку (не на каждую — клип: ритм с паузами, не реклама)
+      const react = SHOW_REACT[i];
+      if (react?.clip) this.h.clip(react.clip);
+      if (react?.face) this.h.emote?.(react.face, 1400);
       this.step('item', { n: i + 1 });
       // все плитки показаны — самокат «привезут быстро» (по прилёту последней, а не по часам: телефон мог притормозить)
       if (this.count === SAMOKAT_SHOW.length) this.later(ONB_MS.toSheet * 0.6, () => this.samokatFast());
@@ -200,20 +231,23 @@ export class ServiceOnboard {
     to.classList.add('on');
     const ico = to.querySelector('i');
     if (ico) ico.innerHTML = SHOW_SVG[id] ?? '';
-    to.classList.remove('bump');
-    void to.offsetWidth;
-    to.classList.add('bump');
+    this.squash(to);
   }
 
   private samokatFast() {
     const L = ONB_LINES.samokat, E = ONB_EVENTS.samokat;
     const to = this.panel.querySelector(`.onb-tile[data-s="${SAMOKAT_FAST.id}"]`) as HTMLElement | null;
     this.say(L.fast, ONB_MS.fast + 600, E.fast);
-    this.h.clip('proud');
-    this.flyTo(SHOW_SVG[SAMOKAT_FAST.id] ?? '', to, 'onb-snack', () => {
+    this.h.clip('surprised');
+    this.h.emote?.('surprised', 900);
+    // «вжух»: самокат проносится через экран со следами скорости и тормозит в своей плитке
+    this.whoosh(to, () => {
       this.count++;
       this.lightTile(to, SAMOKAT_FAST.id);
+      this.sparkle(to, 10);
       this.h.sound('chime_soft');
+      this.h.clip('jump');
+      this.h.emote?.('happy', 2000);
       this.step('fast');
       this.later(ONB_MS.fast, () => this.samokatEnd());
     });
@@ -224,13 +258,32 @@ export class ServiceOnboard {
     const app = !isPlaceholderUrl(SAMOKAT_DEEPLINK);
     this.setStage('end', `
       <div class="onb-head">${SAMOKAT_LOGO}<b>Что есть в Самокате</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      ${this.tilesHtml(SAMOKAT_SHOW.length + 1)}
+      ${this.tilesHtml(SAMOKAT_SHOW.length + 1, true)}
+      <p class="onb-hint">Нажми на картинку — я расскажу!</p>
       <div class="onb-row">
         <button type="button" class="onb-btn" data-k="wow">Классно!</button>
         <button type="button" class="onb-btn soft" data-k="later">Ещё посмотрю</button>
       </div>
       ${app ? '<button type="button" class="onb-btn ghost" data-k="open_app">Открыть Самокат</button>' : ''}`);
     this.step('end');
+    this.h.clip('wave');
+  }
+
+  /** финал витрины: ребёнок нажал плитку — плитка пляшет, искры, кот отвечает короткой репликой (без покупок) */
+  private samokatTap(id: string) {
+    const all = [...SAMOKAT_SHOW, SAMOKAT_FAST];
+    const i = all.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    const el = this.panel.querySelector(`.onb-tile[data-s="${id}"]`) as HTMLElement | null;
+    this.wiggle(el);
+    this.sparkle(el, 8);
+    this.h.sound(i % 2 ? 'boing' : 'pop_soft');
+    const r = TAP_REACT[i % TAP_REACT.length];
+    this.h.clip(r.clip);
+    this.h.emote?.(r.face, 1600);
+    const line = SAMOKAT_TAP[id];
+    if (line) this.h.say(line, 2600, undefined, true);
+    this.step('tap', { n: i + 1 });
   }
 
   /** «Открыть Самокат» (есть настоящая ссылка): витрина Самоката с меткой точки, без корзины и оплаты */
@@ -255,6 +308,7 @@ export class ServiceOnboard {
     this.piggyPct = PIGGY.from;
     this.say(L.hello, ONB_MS.hello + 400, E.hello);
     this.h.clip('point_button');
+    this.h.emote?.('happy', 2400);
     this.step('hello');
     this.later(ONB_MS.hello * 0.6, () => {
       this.step('piggy');
@@ -272,10 +326,10 @@ export class ServiceOnboard {
       if (bar) bar.style.width = `${this.piggyPct}%`;
       const pct = this.panel.querySelector('.onb-pct');
       if (pct) pct.textContent = `${this.piggyPct}%`;
-      to?.classList.remove('bump');
-      void to?.offsetWidth;
-      to?.classList.add('bump');
+      this.squash(to);
+      this.sparkle(to, 4);
       this.h.sound('shimmer');
+      if (i === PIGGY.coins - 1) this.h.emote?.('excited', 1600);
       this.step('coin', { n: i + 1 });
       // все монетки в копилке — экскурс
       if (++this.coins === PIGGY.coins) this.later(ONB_MS.toSheet, () => this.tour(0));
@@ -290,11 +344,15 @@ export class ServiceOnboard {
     const t = KIDS_TOUR[k];
     this.setStage('tour', `
       <div class="onb-head">${KIDS_LOGO}<b>Что есть в СберKids</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      <div class="onb-tour" data-t="${t.id}"><span class="onb-tico">${TOUR_SVG[t.icon] ?? ''}</span><span><b>${t.title}</b><small>${t.text}</small></span></div>
+      <div class="onb-tour" data-t="${t.id}"><button type="button" class="onb-tico" data-k="tico" aria-label="${t.title}">${TOUR_SVG[t.icon] ?? ''}</button><span><b>${t.title}</b><small>${t.text}</small></span></div>
+      <p class="onb-hint">${k === 0 ? 'Нажми на картинку!' : '&nbsp;'}</p>
       <div class="onb-dots">${KIDS_TOUR.map((_, i) => `<i class="${i === k ? 'on' : ''}"></i>`).join('')}</div>
       <button type="button" class="onb-btn" data-k="next">${k === KIDS_TOUR.length - 1 ? 'Понятно!' : 'Дальше'}</button>`);
     this.say(ONB_LINES.kids.tour[k] ?? '', ONB_MS.tourAuto, ONB_EVENTS.kids.tour[k]);
-    this.h.clip(k === 1 ? 'proud' : 'point_button');
+    const fun = KIDS_TOUR_FUN[k];
+    this.h.clip(fun?.clip ?? 'point_button');
+    if (fun?.face) this.h.emote?.(fun.face, 2000);
+    this.later(380, () => this.sparkle(this.panel.querySelector('.onb-tico') as HTMLElement | null, 5));
     this.step('tour', { n: k + 1 });
     // ребёнок не нажал «Дальше» — листаем сами
     this.later(ONB_MS.tourAuto, () => this.tour(k + 1));
@@ -303,13 +361,52 @@ export class ServiceOnboard {
   private kidsGo() {
     this.setStage('go', `
       <div class="onb-head">${KIDS_LOGO}<b>СберKids</b><button type="button" class="onb-x" data-k="close" aria-label="Закрыть">×</button></div>
-      <div class="onb-piggy sm"><span class="onb-pig">${TOUR_SVG.piggy}</span><span class="onb-goal"><b>Копилка на мечту</b><span class="onb-bar"><i style="width:${this.piggyPct}%"></i></span><em class="onb-pct">${this.piggyPct}%</em></span></div>
+      <div class="onb-piggy sm"><button type="button" class="onb-pig" data-k="pig" aria-label="Монетка в копилку">${TOUR_SVG.piggy}</button><span class="onb-goal"><b>Копилка на мечту</b><span class="onb-bar"><i style="width:${this.piggyPct}%"></i></span><em class="onb-pct">${this.piggyPct}%</em></span></div>
       <button type="button" class="onb-btn kids" data-k="kids_go">${KIDS_LOGO}<span>Войти в СберKids</span></button>
       <button type="button" class="onb-btn ghost" data-k="later">Потом</button>`);
     this.say(ONB_LINES.kids.go, 6000, ONB_EVENTS.kids.go);
     this.h.clip('wave');
     this.h.sound('chime_soft');
     this.step('go_offer');
+  }
+
+  /** экскурс: ребёнок нажал картинку шага — она прыгает, искры, кот смеётся; шаг сам не листается, пока смотрят */
+  private tourTap() {
+    const el = this.panel.querySelector('.onb-tico') as HTMLElement | null;
+    this.wiggle(el);
+    this.sparkle(el, 8);
+    this.h.sound('pop_soft');
+    this.h.clip('laugh');
+    this.h.emote?.('laugh', 1400);
+    this.step('tap', { n: this.tourAt + 1 });
+    // дали посмотреть — автолистание откладываем
+    this.clearTimers();
+    const k = this.tourAt;
+    this.later(ONB_MS.tourAuto, () => this.tour(k + 1));
+  }
+
+  /** финал СберKids: ребёнок кормит копилку — монетка от кота, +5 % (до 100 %), «дзынь» */
+  private pigTap() {
+    const to = this.panel.querySelector('.onb-pig') as HTMLElement | null;
+    if (this.piggyPct >= 100) {
+      this.wiggle(to);
+      return;
+    }
+    this.flyTo(COIN_SVG, to, 'onb-coin', () => {
+      this.piggyPct = Math.min(100, this.piggyPct + 5);
+      const bar = this.panel.querySelector('.onb-bar i') as HTMLElement | null;
+      if (bar) bar.style.width = `${this.piggyPct}%`;
+      const pct = this.panel.querySelector('.onb-pct');
+      if (pct) pct.textContent = `${this.piggyPct}%`;
+      this.squash(to);
+      this.sparkle(to, this.piggyPct >= 100 ? 12 : 5);
+      this.h.sound(this.piggyPct >= 100 ? 'confetti' : 'shimmer');
+      if (this.piggyPct >= 100) {
+        this.h.clip('celebrate');
+        this.h.emote?.('excited', 2000);
+      }
+      this.step('pig', { n: this.piggyPct });
+    });
   }
 
   // ───────────── кнопки ─────────────
@@ -340,6 +437,9 @@ export class ServiceOnboard {
       return this.close('done');
     }
     if (k === 'open_app') return this.samokatOpen();
+    if (k.startsWith('tile:')) return this.samokatTap(k.slice(5));
+    if (k === 'tico') return this.tourTap();
+    if (k === 'pig') return this.pigTap();
     if (k === 'next') return this.tour(this.tourAt + 1);
     if (k === 'kids_go') {
       // существующий переход в СберKids (config/sberkids.ts) с меткой точки ?src: sberkids_click kind deeplink_onb|web_onb
@@ -387,6 +487,110 @@ export class ServiceOnboard {
   private clearTimers() {
     this.timers.forEach((t) => clearTimeout(t));
     this.timers = [];
+  }
+
+  // ───────────── анимации (дёшево: только transform/opacity через Web Animations, без blur; на слабых — меньше) ─────────────
+  private get lite(): boolean {
+    if (this.h.lite?.()) return true;
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  /** «приземление» с растяжением-сжатием (squash-and-stretch) */
+  private squash(el: HTMLElement | null) {
+    if (!el || typeof el.animate !== 'function') return;
+    el.animate(
+      [
+        { transform: 'scale(1,1)' },
+        { transform: 'scale(1.22,.78)', offset: 0.25 },
+        { transform: 'scale(.9,1.12)', offset: 0.55 },
+        { transform: 'scale(1.04,.97)', offset: 0.8 },
+        { transform: 'scale(1,1)' },
+      ],
+      { duration: this.lite ? 260 : 420, easing: 'ease-out' },
+    );
+  }
+
+  /** покачивание (нажали) */
+  private wiggle(el: HTMLElement | null) {
+    if (!el || typeof el.animate !== 'function') return;
+    el.animate(
+      [
+        { transform: 'rotate(0) scale(1)' },
+        { transform: 'rotate(-9deg) scale(1.1)', offset: 0.2 },
+        { transform: 'rotate(8deg) scale(1.12)', offset: 0.45 },
+        { transform: 'rotate(-4deg) scale(1.05)', offset: 0.7 },
+        { transform: 'rotate(0) scale(1)' },
+      ],
+      { duration: 480, easing: 'ease-out' },
+    );
+  }
+
+  /** искры-звёздочки из элемента (DOM, n — на сильном телефоне; на слабом — вдвое меньше, при reduced motion — нет) */
+  private sparkle(el: HTMLElement | null, n: number) {
+    if (!el || !this.svcNow) return;
+    const rr = this.h.root.getBoundingClientRect(), er = el.getBoundingClientRect();
+    if (!er.width) return;
+    const cx = er.left - rr.left + er.width / 2, cy = er.top - rr.top + er.height / 2;
+    const lite = this.lite;
+    const count = lite ? Math.floor(n / 2) : n;
+    if (count <= 0 || typeof document.createElement('i').animate !== 'function') return;
+    const colors = ['#ffc83a', '#ff7fb3', '#7bdcff', '#9be2c4', '#fff'];
+    for (let i = 0; i < count; i++) {
+      const sp = document.createElement('i');
+      sp.className = 'onb-spark';
+      sp.style.left = `${Math.round(cx)}px`;
+      sp.style.top = `${Math.round(cy)}px`;
+      sp.style.background = colors[i % colors.length];
+      this.fly.appendChild(sp);
+      const a = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const d = 34 + Math.random() * 30;
+      const an = sp.animate(
+        [
+          { transform: 'translate(-50%,-50%) scale(.2) rotate(0deg)', opacity: 1 },
+          { transform: `translate(calc(-50% + ${Math.round(Math.cos(a) * d)}px),calc(-50% + ${Math.round(Math.sin(a) * d)}px)) scale(1) rotate(120deg)`, opacity: 1, offset: 0.6 },
+          { transform: `translate(calc(-50% + ${Math.round(Math.cos(a) * d * 1.25)}px),calc(-50% + ${Math.round(Math.sin(a) * d * 1.25 + 10)}px)) scale(.3) rotate(200deg)`, opacity: 0 },
+        ],
+        { duration: 620 + Math.random() * 200, easing: 'cubic-bezier(.2,.8,.3,1)' },
+      );
+      an.onfinish = () => sp.remove();
+    }
+    // искры и в 3D-слое эффектов у кота — по бюджету уровня качества (fxLayer)
+    if (!lite && this.h.burst) {
+      const c = this.h.catPoint();
+      if (c && Math.random() < 0.5) this.h.burst(c.x, c.y, 8);
+    }
+  }
+
+  /** самокат проносится по экрану слева со следами скорости и тормозит в плитке; done — по таймеру онборда */
+  private whoosh(to: HTMLElement | null, done: () => void) {
+    const rr = this.h.root.getBoundingClientRect();
+    const tr = to?.getBoundingClientRect();
+    const end = tr && tr.width ? { x: tr.left - rr.left + tr.width / 2, y: tr.top - rr.top + tr.height / 2 } : { x: rr.width - 60, y: rr.height - 140 };
+    const it = document.createElement('i');
+    it.className = 'onb-item onb-scoot';
+    it.innerHTML = `${SHOW_SVG[SAMOKAT_FAST.id] ?? ''}<b class="onb-speed" aria-hidden="true"></b>`;
+    it.style.left = `${Math.round(end.x)}px`;
+    it.style.top = `${Math.round(end.y)}px`;
+    this.fly.appendChild(it);
+    this.h.sound('whoosh_big');
+    const ms = this.lite ? 700 : 1100;
+    const fromX = -end.x - 80, upY = -Math.min(220, end.y * 0.45);
+    if (typeof it.animate === 'function') {
+      const a = it.animate(
+        [
+          { transform: `translate(-50%,-50%) translate(${fromX}px,${upY}px) scale(1.6) skewX(-18deg)`, opacity: 1 },
+          { transform: `translate(-50%,-50%) translate(${Math.round(rr.width * 0.15)}px,${Math.round(upY * 0.6)}px) scale(1.5) skewX(-14deg)`, opacity: 1, offset: 0.45 },
+          { transform: `translate(-50%,-50%) translate(${Math.round(rr.width * 0.08)}px,${Math.round(upY * 0.2)}px) scale(1.25) skewX(10deg)`, opacity: 1, offset: 0.75 },
+          { transform: 'translate(-50%,-50%) translate(0px,0px) scale(.6) skewX(0deg)', opacity: 1 },
+        ],
+        { duration: ms, easing: 'cubic-bezier(.25,.8,.35,1)', fill: 'forwards' },
+      );
+      a.onfinish = () => it.remove();
+    }
+    this.later(ms, () => {
+      it.remove();
+      done();
+    });
   }
 
   /** предмет вылетает от кота и дугой падает в цель (плитка витрины, копилка); done — когда долетел */

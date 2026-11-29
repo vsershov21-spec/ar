@@ -12,7 +12,7 @@ const sent: { name: string; props: Record<string, unknown> }[] = [];
 vi.mock('../src/analytics', () => ({ track: (name: string, props: Record<string, unknown> = {}) => void sent.push({ name, props }) }));
 
 import { ServiceOnboard, type OnbHost } from '../src/ui/serviceOnboard';
-import { KIDS_TOUR, ONB_EVENTS, ONB_LINES, ONB_MS, ONB_VOICE_EVENTS, ONB_VOICE_LINES, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_SHOW, SVC_ITEMS, isPlaceholderUrl, withMark } from '../src/config/onboards';
+import { KIDS_TOUR, KIDS_TOUR_FUN, SAMOKAT_TAP, ONB_EVENTS, ONB_LINES, ONB_MS, ONB_VOICE_EVENTS, ONB_VOICE_LINES, PIGGY, SAMOKAT_DEEPLINK, SAMOKAT_SHOW, SVC_ITEMS, isPlaceholderUrl, withMark } from '../src/config/onboards';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -102,6 +102,24 @@ describe('онборд Самоката', () => {
     expect(root.querySelector('[data-k="send"]')).toBeNull();
   });
 
+  it('финал: плитки — кнопки ≥ 44 px; нажал — кот реагирует (клип, эмоция) и говорит про вкус, шаг tap', () => {
+    const faces: string[] = [];
+    const { h, root, said, clips } = host({ emote: (f) => void faces.push(f) });
+    const o = new ServiceOnboard(h);
+    o.open('samokat');
+    toEnd();
+    expect(o.stage).toBe('end');
+    const tiles = root.querySelectorAll('button.onb-tile');
+    expect(tiles.length).toBe(SAMOKAT_SHOW.length + 1);
+    tap(root, 'tile:icecream');
+    expect(said.at(-1)).toBe(SAMOKAT_TAP.icecream);
+    expect(clips.length).toBeGreaterThan(0);
+    expect(faces.length).toBeGreaterThan(0);
+    expect(o.active).toBe('samokat');
+    expect(sent.at(-1)!.props).toMatchObject({ step: 'tap', n: 5 });
+    for (const t of Object.values(SAMOKAT_TAP)) expect(t).not.toMatch(/корзин|оплат|отправ|мам|пап|заказ|купи/i);
+  });
+
   it('«Ещё посмотрю» — мягкий выход: реплика кота, шаг later, онборд закрывается', () => {
     const { h, root, said } = host();
     const o = new ServiceOnboard(h);
@@ -167,6 +185,29 @@ describe('онборд СберKids', () => {
     expect(o.active).toBe(null);
     expect(steps('kids')).toEqual(['open', 'hello', 'piggy', 'coin', 'coin', 'coin', 'coin', 'coin', 'tour', 'tour', 'tour', 'go_offer', 'go']);
     expect(sent.some((e) => e.name === 'sberkids_click' && e.props.kind === 'web_onb')).toBe(true);
+  });
+
+  it('экскурс: картинка шага — кнопка (кот смеётся, автолистание ждёт); в финале копилку можно кормить монетками', () => {
+    vi.spyOn(window, 'open').mockImplementation(() => ({ opener: {} }) as Window);
+    const { h, root, clips } = host();
+    const o = new ServiceOnboard(h);
+    o.open('kids');
+    vi.advanceTimersByTime(ONB_MS.hello * 0.6 + PIGGY.coins * ONB_MS.coin + ONB_MS.fly + ONB_MS.toSheet + 100);
+    expect(o.stage).toBe('tour');
+    expect(clips.at(-1)).toBe(KIDS_TOUR_FUN[0].clip);
+    vi.advanceTimersByTime(ONB_MS.tourAuto - 1000);
+    tap(root, 'tico');
+    expect(clips.at(-1)).toBe('laugh');
+    vi.advanceTimersByTime(2000);
+    // после нажатия шаг не пролистался по старому таймеру
+    expect(root.querySelector('.onb-tour')?.getAttribute('data-t')).toBe(KIDS_TOUR[0].id);
+    for (let k = 0; k < KIDS_TOUR.length; k++) tap(root, 'next');
+    expect(o.stage).toBe('go');
+    const before = o.piggy;
+    tap(root, 'pig');
+    vi.advanceTimersByTime(ONB_MS.fly + 10);
+    expect(o.piggy).toBe(before + 5);
+    expect(steps('kids').at(-1)).toBe('pig');
   });
 
   it('экскурс листается сам, если ребёнок не жмёт «Дальше»', () => {

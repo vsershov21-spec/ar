@@ -964,6 +964,10 @@ export const TESTS = [
       await P.must(() => !!document.querySelector('.onb [data-k="wow"]') && !!document.querySelector('.onb [data-k="later"]'), 3000, 'кнопки «Классно!» / «Ещё посмотрю»');
       await sleep(600);
       await shot(t, P, 'onb_samokat_end');
+      // финал: плитка — кнопка, кот отвечает пузырём и не закрывает витрину
+      await P.tap('.onb [data-k="tile:icecream"]');
+      await P.must(() => window.__e2eTexts.some((x) => x.sel === '.bubble .txt' && /Мороженое/.test(x.t)), 4000, 'кот рассказал про мороженое');
+      assert(await P.ev(() => window.__app.onb.active === 'samokat'), 'витрина закрылась от нажатия плитки');
       await P.tap('.onb [data-k="wow"]');
       await P.must(() => !window.__app.onb.active, 3000, 'онборд закрылся');
       const said = await P.ev(() => window.__e2eTexts.filter((x) => x.sel === '.bubble .txt').map((x) => x.t));
@@ -973,7 +977,7 @@ export const TESTS = [
       await sleep(800);
       const st = events(t.server, n0).filter((e) => e.name === 'onb_step' && e.props.svc === 'samokat').map((e) => e.props.step);
       t.note(`onb_step: ${st.join(' ')}`);
-      for (const k of ['open', 'hello', 'show', 'item', 'fast', 'end', 'done']) assert(st.includes(k), `нет шага ${k} в onb_step`);
+      for (const k of ['open', 'hello', 'show', 'item', 'fast', 'end', 'tap', 'done']) assert(st.includes(k), `нет шага ${k} в onb_step`);
       for (const k of ['collect', 'sheet', 'send']) assert(!st.includes(k), `старый шаг ${k} в onb_step`);
       for (const e of events(t.server, n0).filter((e) => e.name === 'onb_step')) assert(Object.keys(e.props ?? {}).every((k) => ['svc', 'step', 'n', 'kind', 'at', 'src'].includes(k)), `лишнее в onb_step: ${JSON.stringify(e.props)}`);
     },

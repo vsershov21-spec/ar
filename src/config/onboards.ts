@@ -36,6 +36,19 @@ export const SAMOKAT_SHOW: { id: string; label: string }[] = [
   { id: 'juice', label: 'Соки' },
   { id: 'icecream', label: 'Мороженое' },
 ];
+/**
+ * финал витрины: ребёнок нажимает плитку — кот отвечает короткой репликой (пузырём; про вкус, без «купи/закажи»).
+ * Пока без записей (не события content) — озвучить позже, если продакт решит.
+ */
+export const SAMOKAT_TAP: Record<string, string> = {
+  snacks: 'Хрум-хрум! Печенька к чаю!',
+  fruit: 'Яблоко! Сочное и хрустит!',
+  yogurt: 'Йогурт — клубничный, ням!',
+  juice: 'Сок с трубочкой — буль-буль!',
+  icecream: 'Мороженое! Брр, холодное!',
+  fast: 'Вжух — и уже у двери!',
+};
+
 /** финальная плитка витрины */
 export const SAMOKAT_FAST = { id: 'fast', label: 'Привезут быстро' } as const;
 
@@ -90,6 +103,13 @@ export const KIDS_TOUR: { id: string; icon: string; title: string; text: string 
   { id: 'piggy', icon: 'piggy', title: 'Копилка', text: 'Копи на мечту и смотри, сколько осталось' },
   { id: 'tasks', icon: 'tasks', title: 'Задания', text: 'Задания от родителей — и награда за них' },
   { id: 'card', icon: 'card', title: 'Карта', text: 'Твоя карта: траты и копилка в телефоне' },
+];
+
+/** экскурс СберKids: как кот показывает шаг (клип тела и эмоция лица) */
+export const KIDS_TOUR_FUN: { clip: string; face: string }[] = [
+  { clip: 'point_button', face: 'happy' },
+  { clip: 'proud', face: 'proud' },
+  { clip: 'tail_wag', face: 'excited' },
 ];
 
 /** сколько процентов мечты наполняют монетки в копилке (5 монеток) */
