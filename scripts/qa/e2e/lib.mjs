@@ -147,6 +147,10 @@ export async function openPhone(browser, server, o = {}) {
   });
   await page.evaluateOnNewDocument(qaPrelude, { clear: false, denyCam: !!o.denyCam, tableUrl: '' });
   await page.evaluateOnNewDocument(textWatcher);
+  // воронка пачками (OPS-10): в e2e пачка уходит в тот же такт — сценарии читают события сразу после действия
+  await page.evaluateOnNewDocument(() => {
+    window.__arFlushMs = 0;
+  });
   if (o.denyMic)
     await page.evaluateOnNewDocument(() => {
       const md = navigator.mediaDevices, gum = md.getUserMedia.bind(md);

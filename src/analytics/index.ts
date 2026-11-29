@@ -255,6 +255,8 @@ export function bootAnalytics(): Analytics {
     src: readSrc(location.search, store),
     clock: () => performance.now(),
     batch: true,
+    // e2e (scripts/qa/e2e/lib.mjs): window.__arFlushMs = 0 — пачка уходит в тот же такт
+    flushMs: typeof (window as unknown as { __arFlushMs?: unknown }).__arFlushMs === 'number' ? (window as unknown as { __arFlushMs: number }).__arFlushMs : FLUSH_MS,
     build: buildSha(),
   });
   (window as unknown as { __analytics: Analytics }).__analytics = inst;
