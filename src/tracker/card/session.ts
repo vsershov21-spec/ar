@@ -260,6 +260,12 @@ export class CardSession {
   K: Intrinsics = { f: 300, cx: 160, cy: 90 };
   w = 320;
   h = 180;
+  /**
+   * Видимая на экране часть кадра детектора (AR-20): видео показано с object-fit: cover — на вытянутом экране по ~9 % с
+   * боков кадра не видно. Карта в скрытой полосе — «не целиком в кадре» (не садим, подсказка «дальше»), как видит
+   * ребёнок. null — весь кадр (стенд card:eval, тесты).
+   */
+  visible: { x0: number; y0: number; x1: number; y1: number } | null = null;
   /** фильтр позы в мире: положение — Калман с постоянной скоростью (PosKalman), поворот — сглаживание */
   readonly kf = new PosKalman();
   private wPos = new THREE.Vector3();
@@ -522,7 +528,8 @@ export class CardSession {
     // размер карты — от короткой стороны кадра (в портрете карта ограничена шириной)
     const L = Math.min(this.w, this.h);
     const size = quad ? Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(quad![i].x - quad![(i + 1) % 4].x, quad![i].y - quad![(i + 1) % 4].y))) / L : 0;
-    const inFrame = quad ? quad.filter((p) => p.x >= -1 && p.y >= -1 && p.x <= this.w && p.y <= this.h).length / 4 : 0;
+    const vr = this.visible ?? { x0: 0, y0: 0, x1: this.w, y1: this.h };
+    const inFrame = quad ? quad.filter((p) => p.x >= vr.x0 - 1 && p.y >= vr.y0 - 1 && p.x <= vr.x1 && p.y <= vr.y1).length / 4 : 0;
     // до посадки ведение по поверхности тоже считается: детектор пускает его только после кадра с краями карты,
     // а «карта Сбера» проверяется только на кадрах полного поиска
     // CARD-01/02: кот сидит, карта была потеряна (HOLD/RELOCALIZE) — вернуть кота на кандидата можно только по свежей

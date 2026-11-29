@@ -24,6 +24,8 @@ import { perf } from '../core/perf';
 import { trackerLuma } from './cardMonitor';
 import { CardRecorder, recRequested } from './cardRecorder';
 import { takeEarlyCamera } from '../quick/early';
+import { CameraBackoff, DarkHint, GrabDowngrade, WorkerWatch, cameraErrorKind, waitMetadata, type CameraErrorKind } from './camera';
+import { CameraNotice } from './cameraNotice';
 
 export interface CardView {
   /** углы карты (TL, TR, BR, BL) в px экрана */
@@ -232,15 +234,26 @@ export class CardTracker extends TrackerBase implements Tracker {
       this.debug('камера открылась после stop() — поток остановлен');
       return false;
     }
-    await new Promise<void>((resolve) => {
-      video.addEventListener('loadedmetadata', () => resolve(), { once: true });
-      video.srcObject = stream;
-    });
+    // метаданные — не дольше CAMERA_META_MS (AR-06): иначе «Включаю камеру…» висела вечно (WebView, камера захвачена)
+    try {
+      await waitMetadata(video, () => (video.srcObject = stream), CardTracker.CAMERA_META_MS);
+    } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (video.srcObject === stream) video.srcObject = null;
+      throw e;
+    }
+    if (gen !== this.camGen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     await video.play().catch(() => undefined);
     const track = stream.getVideoTracks()[0];
-    if (track) track.onended = () => this.reviveCamera('ended');
+    if (track) track.onended = () => void this.reviveCamera('ended');
     return true;
   }
+
+  /** сколько ждать метаданных камеры, мс (AR-06) */
+  static CAMERA_META_MS = 8000;
 
   /**
    * iOS иногда обрывает камеру (звонок, Siri, уведомление, смена аудиосессии) — фон становится чёрным, кот висит на нём.
@@ -286,10 +299,24 @@ export class CardTracker extends TrackerBase implements Tracker {
     );
   }
 
-  private async reviveCamera(why: string) {
+  /** пауза между попытками переоткрыть камеру (AR-08): 1 → 2 → 4 → 8 с, после 3 неудач — просим нажать */
+  readonly camBackoff = new CameraBackoff();
+  /** плашка «камера уснула», «темновато», «обнови» (src/tracker/cameraNotice.ts) */
+  private notice: CameraNotice | null = null;
+  /** камера не переоткрылась сама (после 3 попыток): вид ошибки; App может показать своё (по умолчанию — плашка трекера) */
+  onCameraTrouble: ((kind: CameraErrorKind) => void) | null = null;
+  private noticeEl() {
+    return (this.notice ??= new CameraNotice(this.container));
+  }
+
+  private async reviveCamera(why: string, gesture = false) {
     const v = this.video;
     if (!v || this.reviving || document.visibilityState !== 'visible') return;
+    const now = performance.now();
+    // сторож дёргает каждую секунду: не чаще паузы (1/2/4/8 с); сдался — ждём нажатия ребёнка (gesture)
+    if (!gesture && !this.camBackoff.due(now)) return;
     this.reviving = true;
+    const gen = this.camGen;
     try {
       // сначала просто «пнуть» видео — часто этого хватает после паузы iOS
       if (v.paused) await v.play().catch(() => undefined);
@@ -299,14 +326,32 @@ export class CardTracker extends TrackerBase implements Tracker {
       console.warn('[card] камера переоткрывается:', why);
       // только видео: микрофон (дорожка из общего запроса) живёт своей жизнью в MicInput
       (v.srcObject as MediaStream | null)?.getVideoTracks().forEach((x) => x.stop());
-      await this.openCamera(v);
+      if (!(await this.openCamera(v, false, gen))) return; // остановили, пока открывали
       this.rvfcAt = performance.now();
       this.watchFrames(v);
+      if (this.camBackoff.fails > 0) this.debug(`камера вернулась с попытки ${this.camBackoff.fails + 1}`);
+      this.camBackoff.ok();
+      this.notice?.hide('camera');
     } catch (e) {
-      console.warn('[card] камеру не переоткрыть', e);
+      const kind = cameraErrorKind(e);
+      console.warn('[card] камеру не переоткрыть', kind, e);
+      if (gen === this.camGen && this.camBackoff.fail(performance.now())) this.cameraTrouble(kind);
     } finally {
       this.reviving = false;
     }
+  }
+
+  /** камера не вернулась сама: просим нажать (жест → getUserMedia: на iOS без жеста окно разрешения не покажут) */
+  private cameraTrouble(kind: CameraErrorKind) {
+    if (this.onCameraTrouble) return this.onCameraTrouble(kind);
+    const text = kind === 'busy' ? 'Камера занята другим приложением. Закрой его и нажми — я снова открою глаза' : kind === 'denied' ? 'Камера выключена. Разреши камеру и нажми — я снова открою глаза' : 'Камера уснула. Нажми, чтобы её разбудить';
+    this.noticeEl().show('camera', text, { label: 'Разбудить камеру', run: () => void this.retryCamera() });
+  }
+
+  /** «Разбудить камеру» — из жеста ребёнка: заново, без паузы */
+  async retryCamera() {
+    this.camBackoff.ok();
+    await this.reviveCamera('gesture', true);
   }
 
   /** ?rec — запись камеры для стенда (src/tracker/cardRecorder.ts) */
@@ -346,16 +391,56 @@ export class CardTracker extends TrackerBase implements Tracker {
         recName,
       );
     }
-    this.worker?.terminate();
-    this.busy = false;
-    this.worker = new Worker(new URL('./card/worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e: MessageEvent<CardWorkerOut>) => this.onResult(e.data);
-    this.worker.onerror = (e) => console.warn('[card] worker', e.message);
+    this.workerWatch.alive();
+    this.spawnWorker();
     this.running = true;
     this.rvfcAt = performance.now();
     this.setupFrame();
     this.resize(this.w, this.h);
     this.pump();
+  }
+
+  /** сторож воркера (AR-03): ответа нет дольше 1,5 с (до первого ответа — 15 с: модуль воркера ещё качается) */
+  readonly workerWatch = new WorkerWatch();
+  /** воркер этого трекера ответил хоть раз (первый кадр ждёт загрузку модуля воркера по сети) */
+  private workerAnswered = false;
+  private spawnWorker() {
+    this.worker?.terminate();
+    this.busy = false;
+    this.workerAnswered = false;
+    const w = new Worker(new URL('./card/worker.ts', import.meta.url), { type: 'module' });
+    this.worker = w;
+    w.onmessage = (e: MessageEvent<CardWorkerOut>) => {
+      if (this.worker !== w) return; // ответ старого воркера после перезапуска
+      this.workerAnswered = true;
+      this.workerWatch.alive();
+      this.onResult(e.data);
+    };
+    w.onerror = (e) => {
+      console.warn('[card] worker', e.message);
+      if (this.worker === w && this.running) this.restartWorker('error');
+    };
+    w.onmessageerror = () => {
+      if (this.worker === w) this.busy = false;
+    };
+  }
+
+  /** воркер упал или молчит: пересоздать (≤ 3 раз подряд без ответа), дальше — «обнови страницу» */
+  private restartWorker(why: string) {
+    if (!this.workerWatch.restart()) {
+      if (this.worker) {
+        console.warn('[card] воркер трекера не оживает — просим обновить');
+        this.worker.terminate();
+        this.worker = null;
+        this.busy = false;
+        this.noticeEl().show('broken', 'Кот потерял очки и не видит карту. Обнови страницу — он вспомнит, где остановился', { label: 'Обновить', run: () => location.reload() });
+      }
+      return;
+    }
+    console.warn(`[card] воркер трекера перезапущен (${why}, ${this.workerWatch.restarts})`);
+    this.spawnWorker();
+    this.prevQuad = null;
+    this.nextDetect = true;
   }
 
   stop() {
@@ -374,6 +459,9 @@ export class CardTracker extends TrackerBase implements Tracker {
     this.video?.remove();
     this.video = null;
     this.overlay.hide(true);
+    this.torchOn = false;
+    this.dark.reset();
+    this.notice?.hide();
   }
 
   private lastVW = 0;
@@ -388,6 +476,10 @@ export class CardTracker extends TrackerBase implements Tracker {
     this.resize(this.w, this.h);
     this.prevQuad = null;
     this.debug('размер кадра камеры: ' + v.videoWidth + '×' + v.videoHeight + ' — детектор сброшен');
+    // пропорции сменились (поворот): прежний отказ VideoFrame мог быть из-за них — снова пробуем лучший путь
+    if (!this.frameGrab && useFrameGrab()) this.frameGrab = true;
+    if (!this.bitmapGrab && useBitmapGrab()) this.bitmapGrab = true;
+    this.grabDown.ok();
     this.worker?.postMessage({ rgba: new ArrayBuffer(4), w: 1, h: 1, focal: 1, reset: true });
   }
 
@@ -432,6 +524,8 @@ export class CardTracker extends TrackerBase implements Tracker {
   private sentAt = 0;
   /** кадр в воркер как VideoFrame (Chrome/Android); Safari и отказ воркера — по-старому, ?grab=main|frame — вручную */
   private frameGrab = useFrameGrab();
+  /** понижение пути чтения кадра — после нескольких отказов подряд (AR-19) */
+  private grabDown = new GrabDowngrade();
   /**
    * Кадр уменьшает createImageBitmap, пиксели читает воркер (главный поток не делает drawImage/getImageData —
    * docs/qa/BUGS.md № 13). По умолчанию — вне iOS как запасной путь, если не вышел VideoFrame; на iPhone — только
@@ -458,7 +552,20 @@ export class CardTracker extends TrackerBase implements Tracker {
   /** следующий кадр — в воркер, как только он освободился */
   private pump = () => {
     if (!this.running) return;
+    // следующий шаг — сразу (AR-03): исключение ниже не рвёт цепочку rAF
+    requestAnimationFrame(this.pump);
+    try {
+      this.pumpOnce();
+    } catch (e) {
+      console.warn('[card] кадр в воркер не ушёл', e);
+      this.busy = false;
+    }
+  };
+
+  private pumpOnce() {
     const v = this.video;
+    // воркер взял кадр и молчит (упал по памяти, повис) — пересоздать; во вкладке в фоне не судим
+    if (this.busy && this.worker && document.visibilityState === 'visible' && this.workerWatch.stuck(true, this.sentAt, performance.now(), this.workerAnswered)) this.restartWorker('stuck');
     if (!this.busy && v && v.readyState >= 2 && this.worker && this.frameDue()) {
       if (v.videoWidth !== this.lastVW || v.videoHeight !== this.lastVH) this.onVideoSize();
       this.sentSeq = this.frameSeq;
@@ -476,7 +583,8 @@ export class CardTracker extends TrackerBase implements Tracker {
       const crop = this.cropRect(v);
       const base = (rgba: ArrayBuffer): CardWorkerIn => {
         const msg: CardWorkerIn = { id, rgba, w: this.dw, h: this.dh, focal: this.K.f, lock: req.lock, hint: req.hint, hintRadius: req.hintRadius, rot: req.rot, verify: this.verify, lostMs: req.lostMs };
-        if (this.detectEvery > 0) msg.detectEvery = this.detectEvery;
+        const de = this.detectEveryNow(t0);
+        if (de > 0) msg.detectEvery = de;
         return msg;
       };
       if (!frame && this.bitmapGrab) {
@@ -488,6 +596,12 @@ export class CardTracker extends TrackerBase implements Tracker {
           crop ? createImageBitmap(v, crop.x0 * k, crop.y0 * k, crop.w * k, crop.h * k, { resizeWidth: crop.cw, resizeHeight: crop.ch }) : Promise.resolve(null),
         ])
           .then(([b, cb]) => {
+            if (w !== this.worker) {
+              // воркер перезапустили, пока уменьшали кадр: кадр устарел
+              b.close();
+              cb?.close();
+              return;
+            }
             const msg = base(new ArrayBuffer(0));
             msg.bitmap = b;
             const tr: Transferable[] = [b];
@@ -504,7 +618,6 @@ export class CardTracker extends TrackerBase implements Tracker {
             this.busy = false;
           });
         perf.add('tracker.grab', performance.now() - t0);
-        requestAnimationFrame(this.pump);
         return;
       }
       if (frame) {
@@ -534,8 +647,7 @@ export class CardTracker extends TrackerBase implements Tracker {
       }
       perf.add('tracker.grab', performance.now() - t0);
     }
-    requestAnimationFrame(this.pump);
-  };
+  }
 
   /**
    * Фрагмент кадра вокруг карты (по прошлому положению) в разрешении камеры: карта в нём ≈ 280 px шириной —
@@ -584,13 +696,37 @@ export class CardTracker extends TrackerBase implements Tracker {
     return { x0, y0, w, h, cw: Math.round(w * s), ch: Math.round(h * s) };
   }
 
+  /**
+   * Долгое спокойное ведение (AR-24, нагрев): кот сидит на карте дольше LONG_LOCK_MS — полный поиск реже (детектор —
+   * самая дорогая часть кадра воркера); любой выход из locked — сразу как было.
+   */
+  private lockedSince = -1;
+  private deRaised = false;
+  private detectEveryNow(now: number) {
+    const locked = this.session.state === 'locked';
+    if (!locked) this.lockedSince = -1;
+    else if (this.lockedSince < 0) this.lockedSince = now;
+    const base = this.detectEvery;
+    if (locked && now - this.lockedSince > LONG_LOCK_MS) {
+      this.deRaised = true;
+      return Math.max(base || 6, LONG_LOCK_DETECT_EVERY);
+    }
+    // воркер помнит последнее присланное значение: после повышения — явно вернуть прежнее (по умолчанию детектора — 6)
+    if (this.deRaised && !base) return 6;
+    this.deRaised = false;
+    return base;
+  }
+
   /** пора ли слать кадр: новый кадр камеры и не чаще потолка (потолок — только при спокойном ведении) */
   private frameDue() {
     const now = performance.now();
     const w = this.hold.angularSpeed;
     // телефон поворачивается (> ~20°/с) или карта едет по экрану — полная частота ещё 1 с
     if (w > 0.35 || this.session.quadSpeed > 0.4 || this.session.state !== 'locked') this.fullUntil = now + 1000;
-    const hz = now >= this.fullUntil ? this.maxHz : 0;
+    let hz = now >= this.fullUntil ? this.maxHz : 0;
+    // без гироскопа (iOS: «Движение и ориентация» запрещено) резкое движение после покоя не видно до следующего кадра —
+    // потолок не ниже 15 Гц (AR-27: в дрёме было 5 Гц — кадр через 200 мс, карта уже далеко, рывок)
+    if (hz > 0 && !Number.isFinite(w)) hz = Math.max(hz, NO_GYRO_MIN_HZ);
     if (hz > 0 && now - this.sentAt < 1000 / hz - 4) return false;
     if (!this.rvfc) return true;
     if (now - this.rvfcAt > 400) {
@@ -605,12 +741,16 @@ export class CardTracker extends TrackerBase implements Tracker {
   private onResult(r: CardWorkerOut) {
     this.busy = false;
     if (r.mode === 'no-frame') {
-      // воркер не смог прочитать кадр: VideoFrame → пробуем ImageBitmap, ImageBitmap → главный поток
+      // воркер не смог прочитать кадр: VideoFrame → пробуем ImageBitmap, ImageBitmap → главный поток — только после
+      // 3 отказов подряд (AR-19: один отказ при повороте экрана понижал путь навсегда — рывки и нагрев); после смены
+      // размера видео — снова лучший путь (onVideoSize)
+      if (!this.grabDown.noFrame()) return;
       if (this.frameGrab) this.frameGrab = false;
       else this.bitmapGrab = false;
-      this.debug(`воркер не читает кадр — дальше ${this.bitmapGrab ? 'createImageBitmap' : 'главный поток'}`);
+      this.debug(`воркер не читает кадр — дальше ${this.frameGrab ? 'VideoFrame' : this.bitmapGrab ? 'createImageBitmap' : 'главный поток'}`);
       return;
     }
+    this.grabDown.ok();
     const now = performance.now();
     perf.add('tracker.worker', r.ms);
     if (r.stages) {
@@ -743,6 +883,9 @@ export class CardTracker extends TrackerBase implements Tracker {
       this.vw = w;
       this.vh = w / ratio;
     }
+    // видимая часть кадра детектора (AR-20): обрезка object-fit: cover в px детектора
+    const cutX = ((this.vw - w) / 2 / this.vw) * this.dw, cutY = ((this.vh - h) / 2 / this.vh) * this.dh;
+    this.session.visible = w > 1 && h > 1 && (cutX > 0.5 || cutY > 0.5) ? { x0: cutX, y0: cutY, x1: this.dw - cutX, y1: this.dh - cutY } : null;
     // вертикальный угол обзора экрана: фокус детектора в px экрана = f * (vh / dh)
     const fScreen = this.K.f * (this.vh / this.dh);
     this.camera.fov = (2 * Math.atan(h / 2 / fScreen) * 180) / Math.PI;
@@ -782,6 +925,7 @@ export class CardTracker extends TrackerBase implements Tracker {
     const f = this.session.fsm;
     const k = f.animate(dt);
     this.overlay.guide(f.state, k, f.hint);
+    this.darkCheck(now);
     this.stats.state = f.state;
     this.stats.hint = f.hint ?? '';
     this.stats.progress = k;
@@ -790,6 +934,52 @@ export class CardTracker extends TrackerBase implements Tracker {
       this.overlay.debugLine = `${f.state} ${(k * 100).toFixed(0)}% ${f.hint ?? ''} · ${this.stats.mode} ${this.stats.key} ${this.stats.fps.toFixed(0)}Гц ${this.stats.ms.toFixed(0)}мс${g} · ${this.stats.verLine} · ${this.session.log.at(-1) ?? ''}`;
     }
     this.overlay.update(dt);
+  }
+
+  /**
+   * Темно до первой посадки (AR-10): монитор света приложения (cardMonitor) работает только когда кот уже на карте,
+   * а вечером в комнате карта не находится вовсе — ребёнок видит «Наведи камеру…» и не понимает, что делать.
+   * Яркость — даром из воркера (trackerLuma). Темновато дольше 2 с — плашка «Включи свет»; на Android с фонариком у
+   * камеры — кнопка «Фонарик» (включение — из жеста).
+   */
+  readonly dark = new DarkHint();
+  private torchOn = false;
+  private darkCheck(now: number) {
+    const st = this.session.state;
+    const searching = this.running && !this.everPlaced && (st === 'search' || st === 'candidate' || st === 'lost');
+    const fresh = Number.isFinite(trackerLuma.value) && now - trackerLuma.at < 1500;
+    const dark = searching && this.dark.sample(fresh ? trackerLuma.value : null, now);
+    if (!searching) this.dark.reset();
+    if (dark && this.notice?.kind !== 'dark') {
+      const torch = this.torchTrack();
+      this.noticeEl().show('dark', 'Темновато! Включи свет — так я быстрее найду карту', torch && !this.torchOn ? { label: 'Включить фонарик', run: () => void this.setTorch(true) } : null);
+    } else if (!dark && this.notice?.kind === 'dark') this.notice.hide('dark');
+  }
+
+  /** видеодорожка с фонариком (Android Chrome: getCapabilities().torch); iOS Safari фонарик не даёт */
+  private torchTrack(): MediaStreamTrack | null {
+    const t = (this.video?.srcObject as MediaStream | null)?.getVideoTracks?.()[0];
+    try {
+      const caps = (t?.getCapabilities?.() ?? {}) as { torch?: boolean };
+      return t && caps.torch ? t : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** фонарик камеры (из жеста); false — не вышло */
+  async setTorch(on: boolean): Promise<boolean> {
+    const t = this.torchTrack();
+    if (!t) return false;
+    try {
+      await t.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
+      this.torchOn = on;
+      if (on) this.notice?.hide('dark');
+      return true;
+    } catch (e) {
+      console.warn('[card] фонарик', e);
+      return false;
+    }
   }
 
   /**
@@ -877,6 +1067,11 @@ function isIOS() {
 }
 /** оценка задержки камеры этого телефона, мс (session.ts LatencyEstimator) */
 const LAT_KEY = 'ar.camlat.v1';
+/** без гироскопа потолок трекера не ниже, Гц (AR-27) */
+const NO_GYRO_MIN_HZ = 15;
+/** спокойное ведение дольше — полный поиск реже (AR-24, нагрев) */
+const LONG_LOCK_MS = 60_000;
+const LONG_LOCK_DETECT_EVERY = 12;
 /** фрагмент «весь кадр» при потере карты: длинная сторона, px */
 const FULL_CROP_PX = 600;
 /** после «Пересадить»/«На карту» без карты столько — кот спрашивает, где карта, мс (было 6 с) */
