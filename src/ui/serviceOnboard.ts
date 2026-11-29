@@ -109,6 +109,22 @@ export class ServiceOnboard {
   private coins = 0;
   /** пока онборд открыт — лестница тишины кота не копится («Ты тут?» поверх онборда) */
   private keep = 0;
+  /**
+   * Финал (end — «Классно!», go — «Войти в СберKids») ждёт ребёнка без срока (ARCH-12): «активность» каждые 1,5 с
+   * не давала телефону задремать (энергобюджет, рендер и трекер на полной частоте). Теперь в финале активность —
+   * только первые KEEP_FINAL_MS, а без касаний IDLE_CLOSE_MS онборд закрывается сам.
+   */
+  static KEEP_FINAL_MS = 15_000;
+  static IDLE_CLOSE_MS = 45_000;
+  private keepStop = 0;
+  private idle = 0;
+  private final() {
+    return this.stageNow === 'end' || this.stageNow === 'go';
+  }
+  private armIdle() {
+    clearTimeout(this.idle);
+    this.idle = window.setTimeout(() => this.close('idle'), ServiceOnboard.IDLE_CLOSE_MS);
+  }
   /** шаги этого онборда (снимки, тесты): метки в порядке */
   readonly steps: string[] = [];
 
@@ -168,6 +184,8 @@ export class ServiceOnboard {
     this.timers.forEach((t) => clearTimeout(t));
     this.timers = [];
     clearInterval(this.keep);
+    clearTimeout(this.keepStop);
+    clearTimeout(this.idle);
     if (reason !== 'done') this.step('close', { at: this.stageNow ?? 'open' });
     this.svcNow = null;
     this.stageNow = null;
@@ -434,6 +452,7 @@ export class ServiceOnboard {
     this.h.activity();
     const svc = this.svcNow;
     if (!svc) return;
+    if (this.final()) this.armIdle();
     if (k === 'close') return this.close('close');
     if (k === 'later') {
       this.step('later');
@@ -478,6 +497,11 @@ export class ServiceOnboard {
     this.stageNow = stage;
     this.el.dataset.stage = stage;
     this.panel.innerHTML = html;
+    if (this.final()) {
+      clearTimeout(this.keepStop);
+      this.keepStop = window.setTimeout(() => clearInterval(this.keep), ServiceOnboard.KEEP_FINAL_MS);
+      this.armIdle();
+    }
     // кот — над панелью (как над листом каталога), когда панель встала
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => window.setTimeout(f, 16);
     raf(() => {

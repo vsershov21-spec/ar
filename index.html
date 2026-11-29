@@ -11,6 +11,12 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- лоадер до бандла (ARCH-06): MVP без заставки — не чёрный экран, пока качаются код, контент и озвучка; снимает App (UI на экране) или экран сбоя (src/boot/fatal.ts) -->
+    <div id="boot-loader" role="status" style="position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:linear-gradient(170deg,#0b3a3f 0%,#08292d 55%,#052a30 100%);color:#fff;font:600 18px/1.3 system-ui,-apple-system,sans-serif">
+      <style>@keyframes bootSpin{to{transform:rotate(1turn)}}</style>
+      <div style="width:36px;height:36px;border-radius:50%;border:4px solid rgba(255,255,255,.3);border-top-color:#fff;animation:bootSpin .9s linear infinite"></div>
+      <div>Кот просыпается…</div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

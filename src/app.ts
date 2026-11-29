@@ -51,6 +51,10 @@ import { FogBoard } from './ui/fogBoard';
 import { CardSearch, SEARCH_LINES } from './ui/cardSearch';
 import type { CardSearchEvent } from './tracker/card/overlay';
 import { QUICK_SEARCH_LINES, hintCaption, quickEntry } from './quick/entry';
+import { BackgroundPause, FrameGuard, GlWatch, isIOS, retryAsync } from './boot/lifecycle';
+import { errInfo, type ErrorInfo } from './boot/errors';
+import { hideBootLoader, showFatal } from './boot/fatal';
+import { withTimeout } from './core/net';
 
 /** кот выглядывает из нижней плашки поиска карты */
 const PEEK: Record<string, string> = { hooligan: 'video/sprites/hooligan/turn_front.webp', kind: 'video/sprites/kind/turn_front.webp', glitter: 'video/sprites/glitter/pose_wave.webp' };
@@ -189,9 +193,84 @@ export class App {
     setGlRenderer(this.renderer);
     // WebXR рисует кадры сессии сам — пропускать их нельзя
     if (params.tracker === 'webxr') this.energy.enabled = false;
+    this.glWatch.attach(this.renderer.domElement);
   }
 
+  /** ошибки кадра, старта, загрузки → аналитика без текста (main.ts подставляет ErrorReporter, src/boot/errors.ts) */
+  reportError: (e: ErrorInfo) => void = () => {};
+
+  /**
+   * Готовность init (ARCH-01): «Открыть камеру» в MVP видна сразу, а кот ещё грузится — wake() ждёт этот промис
+   * (кнопка «Кот просыпается…»), а не падает на this.input. Отклоняется, если старт не удался (экран сбоя — main.ts).
+   */
+  private bootResolve: () => void = () => {};
+  private bootReject: (e: unknown) => void = () => {};
+  readonly bootReady: Promise<void> = new Promise<void>((res, rej) => {
+    this.bootResolve = res;
+    this.bootReject = rej;
+  });
+  bootDone = false;
+
+  /**
+   * Потеря WebGL-контекста (ARCH-11, AR-04; iOS при нехватке памяти и после долгого фона): кадр на паузе, тост; вернулся —
+   * качество и шейдеры заново; не вернулся за 5 с видимого времени — экран «Кот уснул» → перезагрузка (память кота
+   * на сервере и в localStorage).
+   */
+  readonly glWatch = new GlWatch({
+    lost: () => {
+      console.warn('[gl] контекст WebGL потерян');
+      track('gl_lost', { restored: 0, sec: performance.now() / 1000, ph: this.director?.state.phase });
+      this.director?.log('WebGL: контекст потерян — кадр на паузе');
+      this.ui?.toast('Кот переодевается… секундочку', 3000);
+    },
+    restored: (ms) => {
+      track('gl_lost', { restored: 1, ms, sec: performance.now() / 1000, ph: this.director?.state.phase });
+      this.director?.log(`WebGL: контекст вернулся за ${Math.round(ms)} мс`);
+      this.blankDrawn = false;
+      this.applyQuality(this.quality.current, this.quality.level);
+      if (this.stage && this.tracker) {
+        try {
+          void this.renderer.compileAsync(this.scene, this.tracker.camera).catch(() => undefined);
+        } catch {
+          /* скомпилирует первый кадр */
+        }
+      }
+    },
+    giveUp: () => showFatal('gl_lost'),
+    timeoutMs: 5000,
+    visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+  });
+
+  /**
+   * Кадр не рвётся из-за одной подсистемы (ARCH-04): упавшая секция молчит 1 с, рендер идёт; кот или рендер падают
+   * 5 раз подряд — экран «Кот задумался» с перезагрузкой. Ошибка — в аналитику (без текста), не чаще раза на секцию.
+   */
+  private guard = new FrameGuard({
+    report: (sec, e) => {
+      console.error(`[frame] ${sec}:`, e);
+      this.reportError(errInfo('frame', e, sec));
+    },
+    fatal: (sec) => {
+      console.error(`[frame] ${sec} падает раз за разом — экран «Разбудить»`);
+      showFatal('frame');
+    },
+  });
+  /** вкладку скрыли — звук, микрофон и камера на паузе (ARCH-10) */
+  bgPause: BackgroundPause | null = null;
+
   async init() {
+    try {
+      await this.initSteps();
+      this.bootDone = true;
+      this.bootResolve();
+    } catch (e) {
+      this.bootReject(e);
+      this.bootReady.catch(() => undefined);
+      throw e;
+    }
+  }
+
+  private async initSteps() {
     const p = this.params;
     // быстрый вход: модель кота и движения — первыми, сразу со старта (раньше — после контента и озвучки);
     // ребёнок за это время читает заставку и даёт разрешения
@@ -234,9 +313,11 @@ export class App {
     // за ним (до «Открыть камеру» их не играем), модель — сразу как онбординг на экране
     // Быстрый вход: звуки эффектов — после байтов кота (модель и стартовые движения первыми делят полосу с кодом и
     // трекером; до посадки эффекты не звучат); сценарий их не ждёт
-    const sfx = this.quick ? prefetchSettled().then(() => this.audio.load(ASSETS.sfx)) : this.audio.load(ASSETS.sfx);
-    sfx.catch(() => undefined);
-    const [content] = await Promise.all([loadContent(), this.voice.load(ASSETS.voice)]);
+    // Audio.load не бросает (ARCH-07): нет звуков эффектов — играем без них
+    const sfx = (this.quick ? prefetchSettled().then(() => this.audio.load(ASSETS.sfx)) : this.audio.load(ASSETS.sfx)).catch(() => false);
+    // манифест озвучки — не дольше 8 с (ARCH-06): нет — пузыри без голоса; придёт позже — голос появится сам
+    const voiceReady = withTimeout(this.voice.load(ASSETS.voice), 8000, 'voice_manifest').catch((e) => console.warn('[voice] манифест озвучки не успел — пока без голоса', e));
+    const [content] = await Promise.all([loadContent(), voiceReady]);
 
     const catEnv = catalogEnv(content.intents, content.dialogs.triggers);
     this.ui = new UI(this.root, {
@@ -295,6 +376,7 @@ export class App {
       },
     }, { micSupported: this.engine.asr.supported, posterUrl: posterUrl() });
     perf.mark('ui');
+    hideBootLoader(); // онбординг на экране — статичный лоадер index.html не нужен
     // быстрый вход: онбординг UI не показываем — экран один, заставка (src/quick/splash.ts)
     if (this.quick) this.ui.root.querySelector('.start')?.classList.add('hidden');
     // модель выбранного характера и библиотека движений: качаются, пока ребёнок листает онбординг
@@ -343,7 +425,9 @@ export class App {
       whenAsrReady: (ms) => this.engine.whenAsrReady(ms),
     });
     this.applyEdition();
-    await this.setCharacterMode(p.character);
+    // модель не пришла и после повторов (ARCH-02) — старт не удался: экран «Кот не проснулся» (main.ts), а не невидимый
+    // кот с голосом
+    if (!(await this.setCharacterMode(p.character))) throw Object.assign(new Error('модель кота не загрузилась'), { bootWhy: 'model' });
     this.awake?.warm(this.scene); // шейдеры и текстуры сцены пробуждения — заранее (без рывка на «ПУФ»)
     if (!this.quick) await sfx;
     perf.mark('char');
@@ -385,7 +469,8 @@ export class App {
     });
     document.addEventListener('visibilitychange', () => this.kickSuggest());
     this.kickSuggest();
-    window.addEventListener('resize', () => this.resize());
+    this.bindBackground();
+    this.bindResize();
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
     runFlow(this);
@@ -466,7 +551,11 @@ export class App {
     const changed = !!this.lastPersona;
     this.lastPersona = p.id;
     // в 3D у каждого характера своя модель: подменяем, движения общие (anims_v1.glb)
-    if (changed && this.charMode === 'glb' && !new URLSearchParams(location.search).get('glb')) void this.setCharacterMode('glb');
+    if (changed && this.charMode === 'glb' && !new URLSearchParams(location.search).get('glb'))
+      void this.setCharacterMode('glb').catch((e) => {
+        console.error('[character] смена кота', e);
+        this.reportError(errInfo('rejection', e, 'cat_switch'));
+      });
     const meta = personaMeta(p.id);
     this.fx.setPersona({ palette: p.palette ?? meta.palette, fxTuning: meta.fxTuning, stickers: p.stickers?.length ? p.stickers : meta.stickers });
   }
@@ -1145,34 +1234,101 @@ export class App {
   }
 
   private charMode: CharacterMode = 'sprite';
+  /** режим, в котором загружен текущий персонаж (повторный запрос того же кота — без загрузки) */
+  private charLoadedMode: CharacterMode | null = null;
   /** номер последнего запроса модели: поздняя загрузка прошлого кота не подменяет нового (запись 26.11) */
   private charGen = 0;
-  async setCharacterMode(mode: CharacterMode) {
+  /** попыток загрузки персонажа (у сети внутри — свои повторы, modelUrl/net.ts; здесь — разбор, транскодер, чанк) */
+  static CHAR_TRIES = 2;
+  static CHAR_RETRY_MS = 1500;
+  /** фабрика персонажа (тесты жизненного цикла подменяют) */
+  makeChar: (mode: CharacterMode, personaId: string) => Promise<Character> = makeCharacter;
+  /**
+   * Персонаж для текущего кота режиссёра. true — кот на сцене. Модель не пришла и после повторов (ARCH-02, MECH-08):
+   * на старте — false (init → экран «Кот не проснулся»); при смене кота — прежний кот остаётся (его модель не
+   * освобождаем, пока новая не готова), кот режиссёра откатывается к нему, ребёнку — мягкая реплика (ARCH-08: голос и
+   * модель одного кота).
+   */
+  async setCharacterMode(mode: CharacterMode): Promise<boolean> {
     this.charMode = mode;
     const gen = ++this.charGen;
     const pid = this.director.persona.id;
-    const ch = await makeCharacter(mode, pid);
+    // уже этот кот (откат после неудачной смены, повторная синхронизация) — грузить нечего
+    if (this.character && this.charFor === pid && this.charLoadedMode === mode) return true;
+    const prev = this.character ?? null;
+    const prevFor = this.charFor;
+    // смена кота дольше 3 с (медленная сеть): ребёнок видит, что кот в пути, а не пустую карту
+    const slow = prev ? window.setTimeout(() => gen === this.charGen && this.ui?.toast('Кот уже бежит к тебе — ещё чуть-чуть…', 3000), 3000) : 0;
+    let why = 'parse';
+    let ch: Character | null = null;
     try {
-      await ch.load();
+      ch = await retryAsync(
+        async (i) => {
+          if (gen !== this.charGen) throw Object.assign(new Error('stale'), { stale: true });
+          const c = await this.makeChar(mode, pid);
+          try {
+            await c.load();
+          } catch (e) {
+            try {
+              c.dispose();
+            } catch {
+              /* недогруженный персонаж */
+            }
+            throw e;
+          }
+          if (i > 0) this.director.log(`модель ${pid}: загрузилась с попытки ${i + 1}`);
+          return c;
+        },
+        {
+          tries: App.CHAR_TRIES,
+          delays: [App.CHAR_RETRY_MS],
+          onFail: (i, e) => {
+            why = (e as { why?: string } | null)?.why ?? 'parse';
+            if (!(e as { stale?: boolean } | null)?.stale) console.warn(`[character] ${pid}: попытка ${i + 1} не удалась`, e);
+          },
+        },
+      );
     } catch (e) {
-      console.error('[character] load failed', e);
+      ch = null;
+      if (!(e as { stale?: boolean } | null)?.stale) this.reportError(errInfo('boot', e, 'model'));
+    } finally {
+      clearTimeout(slow);
     }
     // пока модель грузилась, ребёнок выбрал другого кота (его модель уже пришла из кэша или ещё грузится):
     // эта загрузка устарела — модель на сцене не трогаем. Раньше побеждала та, что пришла последней, и
     // голос/пузырь были нового кота, а модель — прошлого
     if (gen !== this.charGen) {
-      ch.dispose();
+      ch?.dispose();
       this.director.log(`модель ${pid} пришла поздно (кот уже ${this.director.persona.id}) — не ставим`);
-      return;
+      return false;
     }
-    this.character?.dispose();
+    if (!ch) {
+      this.onCharFail(pid, prev, prevFor, why);
+      return false;
+    }
+    prev?.dispose();
     this.character = ch;
     this.charFor = pid;
+    this.charLoadedMode = mode;
     this.director.setCharacter(ch);
     this.applyQuality(this.quality.current, this.quality.level);
     this.quality.pause();
     this.precompile();
     this.kickDeferred(ch);
+    return true;
+  }
+
+  /** модель кота не загрузилась: аналитика; при смене — откат к прежнему коту (он на сцене) и мягкая реплика */
+  private onCharFail(pid: string, prev: Character | null, prevFor: string, why: string) {
+    track('model_fail', { persona: pid, why, at: prev ? 'switch' : 'boot' });
+    console.error(`[character] модель ${pid} не загрузилась (${why})${prev ? ` — остаётся ${prevFor}` : ''}`);
+    if (!prev || !prevFor) return;
+    const d = this.director;
+    d.log(`модель ${pid} не загрузилась (${why}) — остаётся ${prevFor}`);
+    // кот режиссёра снова прежний: голос, пузыри и предмет — того, кто на сцене (syncPersona не грузит: модель уже его)
+    // (выход прежнего кота из карты после отката — director.swapPersona)
+    d.setPersona(prevFor);
+    d.bubble('Ой, кот застрял в дороге — давай позовём его попозже', 3500);
   }
 
   /**
@@ -1184,15 +1340,27 @@ export class App {
     const load = (ch as Character & { loadDeferred?: () => Promise<void> }).loadDeferred;
     if (typeof load !== 'function') return;
     let done = false;
+    const timers: number[] = [];
+    // кота сменили до посадки — подписка и таймеры прежнего не живут дальше (ARCH-15)
+    const finish = () => {
+      done = true;
+      off();
+      timers.forEach((t) => clearTimeout(t));
+    };
     const go = (ms: number) =>
-      setTimeout(() => {
-        if (done || this.character !== ch) return;
-        done = true;
-        off();
-        void load.call(ch);
-      }, ms);
+      timers.push(
+        window.setTimeout(() => {
+          if (done) return;
+          if (this.character !== ch) return finish();
+          finish();
+          void load.call(ch).catch((e: unknown) => console.warn('[character] догрузка движений', e));
+        }, ms),
+      );
     const landed = (ph: string) => ph !== 'start' && ph !== 'scanning' && ph !== 'appear';
-    const off = this.director.on('phase', (ph) => landed(ph) && go(1500));
+    const off = this.director.on('phase', (ph) => {
+      if (this.character !== ch) return finish();
+      if (landed(ph)) go(1500);
+    });
     if (landed(this.director.state.phase)) go(0);
     go(30_000);
   }
@@ -1234,10 +1402,12 @@ export class App {
       }
     }
     if (resize && this.tracker) this.resize();
-    void import('./character/furShell').then((m) => {
-      m.setFurPxScale(this.basePr() / pr);
-      if (this.character) m.setFurQuality(this.character.object, lvl.fur, lvl.cards);
-    });
+    void import('./character/furShell')
+      .then((m) => {
+        m.setFurPxScale(this.basePr() / pr);
+        if (this.character) m.setFurQuality(this.character.object, lvl.fur, lvl.cards);
+      })
+      .catch((e) => console.warn('[fur] модуль меха не загрузился', e));
     this.qualityTrackerHz = lvl.trackerHz; // вместе с энергобюджетом — в frame()
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('perf-noblur', !lvl.blur);
@@ -1310,7 +1480,7 @@ export class App {
     // мех: в «спокойном» и «дрёме» меньше слоёв оболочек, в дрёме не колышется (src/character/furShell.ts)
     if (out.mode !== this.furMode) {
       this.furMode = out.mode;
-      void import('./character/furShell').then((m) => m.setFurEnergy(out.mode));
+      void import('./character/furShell').then((m) => m.setFurEnergy(out.mode)).catch(() => undefined);
     }
     if ((out.mode === 'doze') !== this.dozing) {
       this.dozing = out.mode === 'doze';
@@ -1568,16 +1738,51 @@ export class App {
     return m.isOpen || !!s?.getAudioTracks().some((t) => t.readyState === 'live');
   }
 
-  /** «Разбудить кота»: всё, что требует жеста в iOS, — синхронно в начале обработчика */
-  private wakeTries = 0;
+  /**
+   * «Разбудить кота»: всё, что требует жеста в iOS (звук, голос, датчики), — синхронно в начале обработчика и только
+   * в первый раз; не зависит от того, догрузился ли кот (ARCH-01: в MVP кнопку можно нажать раньше конца init — тогда
+   * кнопка «Кот просыпается…» ждёт готовности, и камера открывается ровно один раз). Повтор («Попробовать ещё раз»
+   * после отказа в камере) — только камера.
+   */
+  private gestureDone = false;
+  private wakeBusy = false;
+  private sensorsAsked: Promise<boolean> | null = null;
+  private sensorsAdopted = false;
+  private warmArmed = false;
   async wake() {
+    // двойное нажатие, пока камера открывается / кот догружается, — второй раз не будим
+    if (this.wakeBusy) return;
+    this.wakeBusy = true;
+    try {
+      await this.wakeSteps();
+    } finally {
+      this.wakeBusy = false;
+    }
+  }
+  private async wakeSteps() {
     const quick = this.quick;
-    // быстрый вход, «Попробовать ещё раз» после отказа в камере: только камера заново (звук, датчики, распознавание — уже)
-    const retry = this.wakeTries++ > 0;
+    const desk = this.desktopView;
+    const first = !this.gestureDone;
+    this.gestureDone = true;
     track('onboarding_done', {}, true);
     // аудиосессия iOS — один раз и сразу «с микрофоном», если он будет: потом её никто не переключает
     this.audio.unlock(this.engine.mic.supported);
-    if (!retry) this.voice.unlock();
+    if (first) {
+      this.voice.unlock();
+      // датчики — в жесте, даже если Input ещё не создан (кот грузится): ответ отдаём ему потом
+      this.sensorsAsked = desk ? null : Input.askSensors();
+      if (!desk && this.audio.maybeSilentSwitch) setTimeout(() => this.ui.toast('Не слышно кота? Проверь переключатель «Без звука» сбоку iPhone и громкость.', 5000), 2500);
+    }
+    // кот ещё грузится (MVP: «Открыть камеру» раньше конца init) — ждём; старт не удался — экран сбоя покажет main.ts
+    if (!this.bootDone) {
+      if (quick) quick.busy(true);
+      else this.ui.setStartBusy('Кот просыпается…');
+      try {
+        await this.bootReady;
+      } catch {
+        return;
+      }
+    }
     // «слушаю всегда»: микрофон — ПОСЛЕ камеры (два getUserMedia одновременно на iOS рвут видео)
     let micAsked = false;
     const openMic = () => {
@@ -1591,9 +1796,10 @@ export class App {
     // посадка шла медленнее. Начинаем через 1,5 с после посадки кота (или через 25 с, если карты так и нет).
     // Только при доступном микрофоне (OPT-01): запретили или его нет — модель не качаем (ни HEAD, ни GET), голос
     // выключен, кнопки работают; первая команда голосом (если микрофон дадут позже) загрузит её сама.
-    const warm = !retry && !(navigator as any).connection?.saveData;
+    const warm = !this.warmArmed && !(navigator as any).connection?.saveData;
     let warmEarly = false;
     if (warm) {
+      this.warmArmed = true;
       // скачивание (health-проверка + архив в HTTP-кэш) — как только известно, что микрофон есть (общий запрос с камерой):
       // пока ищем карту, модель уже едет по сети; распаковка в воркере (тяжёлая для процессора) — после посадки.
       // Быстрый вход: и скачивание — после посадки (45 МБ на медленной сети отнимали полосу у модели кота, озвучки
@@ -1612,14 +1818,16 @@ export class App {
       const off = this.tracker.onFound(() => setTimeout(go, quick ? 4000 : 1500));
       setTimeout(go, quick ? 40_000 : 25_000);
     }
-    if (!retry && this.audio.maybeSilentSwitch) setTimeout(() => this.ui.toast('Не слышно кота? Проверь переключатель «Без звука» сбоку iPhone и громкость.', 5000), 2500);
     // десктоп-просмотр: датчиков нет — не спрашиваем; микрофон — только по кнопке
-    const desk = this.desktopView;
-    const sensors = desk || retry ? Promise.resolve(this.input.motionGranted) : this.input.requestSensors();
+    let sensors: Promise<boolean | null>;
     if (desk) {
       micAsked = true;
       this.input.motionGranted = false;
-    }
+      sensors = Promise.resolve(false);
+    } else if (this.sensorsAsked && !this.sensorsAdopted) {
+      this.sensorsAdopted = true;
+      sensors = this.input.adoptSensors(this.sensorsAsked);
+    } else sensors = Promise.resolve(this.input.motionGranted);
     if (quick) quick.busy(true);
     else this.ui.setStartBusy(desk ? 'Зову кота…' : 'Включаю камеру…');
     try {
@@ -1678,6 +1886,7 @@ export class App {
 
   resize() {
     const w = this.root.clientWidth, h = this.root.clientHeight;
+    this.lastSize = `${w}x${h}`;
     this.home?.resize(w, h);
     this.renderer.setSize(w, h, false);
     this.tracker.resize(w, h);
@@ -1709,76 +1918,190 @@ export class App {
    */
   private frame() {
     const now = performance.now();
+    // WebGL-контекст потерян (glWatch): ни логики, ни рендера — до восстановления или экрана «Кот уснул»
+    if (this.glWatch.isLost) return;
     if (!this.energy.due(now)) return;
-    this.energyTick(now);
+    // секции изолированы (ARCH-04): упавшая молчит 1 с (FrameGuard), остальные и рендер идут — кот не застывает
+    const g = this.guard;
+    let sec = 'energy';
     perf.count('logic');
     perf.beginFrame();
-    perf.section('tracker');
-    const raw = this.clock.getDelta();
-    const dt = Math.min(this.energy.maxDt, raw);
-    this.quality.tick(raw, this.energy.out.renderFps);
-    this.elapsed += dt;
-    this.frames++;
-    this.fpsT += raw; // реальное время: dt обрезан energy.maxDt — при тормозах app.fps (debug, perf) завышал частоту
-    if (this.fpsT >= 0.5) {
-      this.fps = this.frames / this.fpsT;
-      this.frames = 0;
-      this.fpsT = 0;
-    }
-    // дома трекер и камера стоят (src/home): ни кадров камеры, ни освещённости карты
-    const atHome = this.home?.inRoom ?? false;
-    if (!atHome) this.tracker.update(dt, this.elapsed);
-    this.home?.update(dt, now);
-    if (this.director.state.appeared && !atHome) {
-      this.cardMonitor.card(cardScreenFrac(this.tracker), dt * 1000);
-      // освещённость меняется медленно: раз в секунду (кадр камеры 1280×720 → 32×24 — полное чтение кадра с GPU на iOS)
-      if ((this.lumaT += dt) >= 1) {
-        const l = this.luma.sample((this.tracker as { video?: HTMLVideoElement | null }).video);
-        if (l !== null) this.cardMonitor.light(l, this.lumaT * 1000);
-        this.lumaT = 0;
+    let dt = 0;
+    try {
+      if (g.on(sec, now)) {
+        this.energyTick(now);
+        if (g.any) g.ok(sec);
       }
-    }
-    perf.section('input');
-    this.input.tick();
-    this.micLevelTick(now);
-    // мурчание-петля, пока гладят
-    if (this.input.touch.isStroking && (this.purrT -= dt) <= 0) {
-      this.purrT = 1.7;
-      this.audio.play('purr', 0.8);
-    }
-    perf.section('stage');
-    this.awake?.update(dt); // поза Stage.intro — до stage.update
-    this.stage.update(dt);
-    this.paint?.update(dt); // раскраска: мазок за котом, рисунок на карте, предложение кота
-    this.syncPersona();
-    perf.section('director');
-    this.director.update(dt);
-    perf.section('character');
-    this.character.update(dt, this.stage.camera);
-    this.paint?.lateUpdate(); // раскраска: краска — по соплу в позе этого кадра
-    perf.section('fx');
-    this.fx.update(dt);
-    this.fx.draw();
-    this.onFrame(dt);
-    // лист каталога открыт: кот мог пойти — сдвиг пересчитываем 4 раза в секунду
-    if (this.shiftArea && (this.shiftT += dt) > 0.25) {
-      this.shiftT = 0;
-      this.applyShift();
+      sec = 'clock';
+      perf.section('tracker');
+      // (часы и счётчики кадров — без своей секции: ошибки тут быть не может, а пропуск сломал бы dt)
+      const raw = this.clock.getDelta();
+      dt = Math.min(this.energy.maxDt, raw);
+      this.quality.tick(raw, this.energy.out.renderFps);
+      this.elapsed += dt;
+      this.frames++;
+      this.fpsT += raw; // реальное время: dt обрезан energy.maxDt — при тормозах app.fps (debug, perf) завышал частоту
+      if (this.fpsT >= 0.5) {
+        this.fps = this.frames / this.fpsT;
+        this.frames = 0;
+        this.fpsT = 0;
+      }
+      // дома трекер и камера стоят (src/home): ни кадров камеры, ни освещённости карты
+      const atHome = this.home?.inRoom ?? false;
+      sec = 'tracker';
+      if (g.on(sec, now)) {
+        if (!atHome) this.tracker.update(dt, this.elapsed);
+        if (g.any) g.ok(sec);
+      }
+      sec = 'home';
+      if (g.on(sec, now)) {
+        this.home?.update(dt, now);
+        if (g.any) g.ok(sec);
+      }
+      sec = 'monitor';
+      if (this.director.state.appeared && !atHome && g.on(sec, now)) {
+        this.cardMonitor.card(cardScreenFrac(this.tracker), dt * 1000);
+        // освещённость меняется медленно: раз в секунду (кадр камеры 1280×720 → 32×24 — полное чтение кадра с GPU на iOS)
+        if ((this.lumaT += dt) >= 1) {
+          const l = this.luma.sample((this.tracker as { video?: HTMLVideoElement | null }).video);
+          if (l !== null) this.cardMonitor.light(l, this.lumaT * 1000);
+          this.lumaT = 0;
+        }
+        if (g.any) g.ok(sec);
+      }
+      perf.section('input');
+      sec = 'input';
+      if (g.on(sec, now)) {
+        this.input.tick();
+        this.micLevelTick(now);
+        // мурчание-петля, пока гладят
+        if (this.input.touch.isStroking && (this.purrT -= dt) <= 0) {
+          this.purrT = 1.7;
+          this.audio.play('purr', 0.8);
+        }
+        if (g.any) g.ok(sec);
+      }
+      perf.section('stage');
+      sec = 'awake';
+      if (g.on(sec, now)) {
+        this.awake?.update(dt); // поза Stage.intro — до stage.update
+        if (g.any) g.ok(sec);
+      }
+      sec = 'stage';
+      if (g.on(sec, now)) {
+        this.stage.update(dt);
+        if (g.any) g.ok(sec);
+      }
+      sec = 'paint';
+      if (g.on(sec, now)) {
+        this.paint?.update(dt); // раскраска: мазок за котом, рисунок на карте, предложение кота
+        if (g.any) g.ok(sec);
+      }
+      sec = 'persona';
+      if (g.on(sec, now)) {
+        this.syncPersona();
+        if (g.any) g.ok(sec);
+      }
+      perf.section('director');
+      sec = 'director';
+      if (g.on(sec, now)) {
+        this.director.update(dt);
+        if (g.any) g.ok(sec);
+      }
+      perf.section('character');
+      sec = 'character';
+      if (g.on(sec, now)) {
+        this.character.update(dt, this.stage.camera);
+        this.paint?.lateUpdate(); // раскраска: краска — по соплу в позе этого кадра
+        if (g.any) g.ok(sec);
+      }
+      perf.section('fx');
+      sec = 'fx';
+      if (g.on(sec, now)) {
+        this.fx.update(dt);
+        this.fx.draw();
+        if (g.any) g.ok(sec);
+      }
+      sec = 'hook';
+      if (g.on(sec, now)) {
+        this.onFrame(dt);
+        if (g.any) g.ok(sec);
+      }
+      // лист каталога открыт: кот мог пойти — сдвиг пересчитываем 4 раза в секунду
+      sec = 'shift';
+      if (this.shiftArea && (this.shiftT += dt) > 0.25 && g.on(sec, now)) {
+        this.shiftT = 0;
+        this.applyShift();
+        if (g.any) g.ok(sec);
+      }
+    } catch (e) {
+      g.fail(sec, e, now);
     }
     perf.section('render');
     // кота (и его тени) на экране нет: один кадр — очистить холст, дальше GPU не трогаем
-    const empty = !this.stage.root.visible && !this.stage.shadow.visible && !this.awake?.active && this.params.tracker !== 'webxr';
-    if (!empty || !this.blankDrawn) {
-      this.renderer.render(this.scene, this.stage.camera);
-      perf.count('render');
+    try {
+      const empty = !this.stage.root.visible && !this.stage.shadow.visible && !this.awake?.active && this.params.tracker !== 'webxr';
+      if (!empty || !this.blankDrawn) {
+        this.renderer.render(this.scene, this.stage.camera);
+        perf.count('render');
+      }
+      this.blankDrawn = empty;
+      if (g.any) g.ok('render');
+    } catch (e) {
+      g.fail('render', e, now);
     }
-    this.blankDrawn = empty;
     perf.endFrame();
     perf.mark('loop');
     if (this.stage.root.visible && !this.warmed) {
       perf.mark('cat');
       this.warmOthers();
     }
+  }
+
+  /**
+   * Поворот экрана и клавиатура (ARCH-19): iOS присылает resize, пока размеры ещё старые, — слушаем ещё
+   * orientationchange и visualViewport, пересчёт — в кадре (rAF) и только если размер правда изменился; после поворота —
+   * ещё раз через 350 мс (iOS докладывает новый размер с опозданием).
+   */
+  private resizeRaf = 0;
+  private lastSize = '';
+  private bindResize() {
+    const kick = () => {
+      if (this.resizeRaf) return;
+      this.resizeRaf = requestAnimationFrame(() => {
+        this.resizeRaf = 0;
+        if (`${this.root.clientWidth}x${this.root.clientHeight}` !== this.lastSize) this.resize();
+      });
+    };
+    window.addEventListener('resize', kick);
+    window.addEventListener('orientationchange', () => {
+      kick();
+      setTimeout(kick, 350);
+    });
+    window.visualViewport?.addEventListener('resize', kick);
+  }
+
+  /**
+   * Вкладку скрыли / страница уходит (ARCH-10): звук на паузе, микрофон и камера выключены — приватность и батарея.
+   * Android и ПК — дорожки останавливаются (индикатор гаснет; камеру при возврате переоткрывает сторож трекера,
+   * «слушаю всегда» — движок голоса); iOS — только выключаются (второй getUserMedia за микрофоном рвёт видео, а в фоне
+   * iOS сама глушит захват).
+   */
+  private bindBackground() {
+    const tr = this.tracker as unknown as { video?: HTMLVideoElement | null; audioStream?: MediaStream | null };
+    this.bgPause = new BackgroundPause({
+      ctx: () => this.audio.ctx,
+      // камера — только у трекера карты (его сторож переоткрывает остановленную дорожку при возврате)
+      streams: () => [
+        this.params.tracker === 'card' ? ((tr.video?.srcObject as MediaStream | null) ?? null) : null,
+        tr.audioStream ?? null,
+        (this.engine.mic as unknown as { stream?: MediaStream | null }).stream ?? null,
+      ],
+      closeMic: () => this.engine.mic.close(),
+      stopTracks: !isIOS(),
+      log: (s) => this.director?.log(s),
+    });
+    this.bgPause.bind();
   }
 }
 

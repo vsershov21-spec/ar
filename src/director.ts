@@ -1253,17 +1253,22 @@ export class Director extends Emitter<DirectorEvents> {
     this.log(`✨ выбран ${p}: вспышка, ${this.persona.id} уходит`);
     d.stage.show(false);
     this.setPersona(p);
-    // новая модель грузится (app.ts setCharacterMode) — ждём её не дольше 8 с, потом выход из карты
-    for (let i = 0; i < 80 && this.charReady && !this.charReady(p); i++) await wait(100);
+    // новая модель грузится (app.ts setCharacterMode: свои повторы и дедлайны) — выход из карты только с ЕЁ моделью
+    // (ARCH-08: раньше через 8 с выходила прежняя модель с голосом нового кота). Не загрузилась — app.ts откатывает
+    // кота (setPersona(прежний)), и из карты снова выходит прежний
+    for (let i = 0; i < 1200 && this.charReady && !this.charReady(p) && this.persona.id === p; i++) await wait(100);
     if (gen !== this.attrGen) return;
+    const who = this.persona.id as PersonaId;
+    if (who !== p) this.log(`модель ${p} не пришла — из карты снова выходит ${who}`);
+    else if (this.charReady && !this.charReady(p)) this.log(`модель ${p} всё ещё в пути — выходит как есть`);
     let ms = 0;
-    if (d.awake && typeof d.awake.play === 'function') ms = d.awake.play(p, 'short');
+    if (d.awake && typeof d.awake.play === 'function') ms = d.awake.play(who, 'short');
     else {
       d.stage.resetPosition();
       d.stage.show(true);
       this.character.play('appear');
     }
-    this.playAttr(p, gen, ms + 150);
+    this.playAttr(who, gen, ms + 150);
   }
 
   /** фирменный предмет появления (appearAttr): после выхода из карты, когда тело свободно; кнопки ждут его в очереди */

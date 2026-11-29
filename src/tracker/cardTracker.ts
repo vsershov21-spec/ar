@@ -153,8 +153,15 @@ export class CardTracker extends TrackerBase implements Tracker {
    */
   micError: string | null = null;
 
-  /** Камера: вызывать прямо из обработчика жеста (iOS требует user gesture для getUserMedia/play). */
-  async startVideo(): Promise<void> {
+  /**
+   * Поколение камеры (ARCH-09/AR-07, минимально — остальное у агента камеры): stop() во время открытия камеры
+   * (дом ↔ карта быстро) — поток, пришедший позже, сразу останавливается, а start() не создаёт воркер.
+   */
+  private camGen = 0;
+
+  /** Камера: вызывать прямо из обработчика жеста (iOS требует user gesture для getUserMedia/play). Возвращает поколение. */
+  async startVideo(): Promise<number> {
+    const gen = ++this.camGen;
     // повтор после отказа в камере (быстрый вход, «Попробовать ещё раз»): пустой прошлый <video> — убрать
     if (this.video && !this.video.srcObject) this.video.remove();
     const video = document.createElement('video');
@@ -173,11 +180,13 @@ export class CardTracker extends TrackerBase implements Tracker {
     this.video = video;
     this.watchFrames(video);
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-getusermedia');
-    await this.openCamera(video, this.withAudio);
+    if (!(await this.openCamera(video, this.withAudio, gen))) return gen;
     this.watchCamera();
+    return gen;
   }
 
-  private async openCamera(video: HTMLVideoElement, withAudio = false) {
+  /** false — пока ждали поток, камеру остановили (stop): поток уже освобождён */
+  private async openCamera(video: HTMLVideoElement, withAudio = false, gen = this.camGen): Promise<boolean> {
     // 720p и 30 к/с: больше трекеру (320 px) и экрану не нужно, а камера 60 к/с / 4K греет телефон
     // 960×540: детектору нужно 320 px, фрагменту под проверку знака — карта ≈ 280 px (при карте на полкадра хватает);
     // чтение кадра в главном потоке (iOS) дешевле, чем с 1280×720 (?cam=720 — как раньше)
@@ -213,6 +222,16 @@ export class CardTracker extends TrackerBase implements Tracker {
       }
     }
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: false, video: vc });
+    if (gen !== this.camGen) {
+      // остановили, пока ждали разрешение/камеру: индикатор камеры не должен гореть дома
+      stream.getTracks().forEach((t) => t.stop());
+      if (withAudio) {
+        this.audioStream?.getTracks().forEach((t) => t.stop());
+        this.audioStream = null;
+      }
+      this.debug('камера открылась после stop() — поток остановлен');
+      return false;
+    }
     await new Promise<void>((resolve) => {
       video.addEventListener('loadedmetadata', () => resolve(), { once: true });
       video.srcObject = stream;
@@ -220,6 +239,7 @@ export class CardTracker extends TrackerBase implements Tracker {
     await video.play().catch(() => undefined);
     const track = stream.getVideoTracks()[0];
     if (track) track.onended = () => this.reviveCamera('ended');
+    return true;
   }
 
   /**
@@ -296,7 +316,10 @@ export class CardTracker extends TrackerBase implements Tracker {
 
   async start(): Promise<void> {
     const self = this;
-    if (!this.video) await this.startVideo();
+    let gen = this.camGen;
+    if (!this.video) gen = await this.startVideo();
+    // остановили (stop), пока камера открывалась: воркер и цикл не запускаем
+    if (!this.video || gen !== this.camGen) return;
     this.hold.start();
     this.hold.onSample = (t, q) => {
       this.orient.push(t, q);
@@ -336,6 +359,7 @@ export class CardTracker extends TrackerBase implements Tracker {
   }
 
   stop() {
+    this.camGen++;
     clearInterval(this.camTimer);
     this.camAbort?.abort();
     this.camAbort = null;

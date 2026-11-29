@@ -224,8 +224,12 @@ export class Input extends Emitter<InputEvents> {
     this.emit('activity', undefined);
   }
 
-  /** Разрешение на датчики (iOS 13+) — ТОЛЬКО синхронно из обработчика жеста. */
-  requestSensors(): Promise<boolean> {
+  /**
+   * Запрос разрешения на датчики (iOS 13+) — ТОЛЬКО синхронно из обработчика жеста. Статический: App.wake спрашивает
+   * в первом же жесте, даже если Input ещё не создан (MVP: «Открыть камеру» до конца загрузки кота — ARCH-01);
+   * результат потом отдаётся экземпляру (adoptSensors).
+   */
+  static askSensors(): Promise<boolean> {
     const DME = (window as any).DeviceMotionEvent;
     const DOE = (window as any).DeviceOrientationEvent;
     const reqs: Promise<string>[] = [];
@@ -234,7 +238,16 @@ export class Input extends Emitter<InputEvents> {
     if (early) reqs.push(early.then((ok) => (ok ? 'granted' : 'denied')));
     else if (DME?.requestPermission) reqs.push(DME.requestPermission().catch(() => 'denied'));
     if (!early && DOE?.requestPermission) reqs.push(DOE.requestPermission().catch(() => 'denied'));
-    const p = reqs.length ? Promise.all(reqs).then((r) => r[0] === 'granted') : Promise.resolve(typeof DME !== 'undefined');
+    return reqs.length ? Promise.all(reqs).then((r) => r[0] === 'granted') : Promise.resolve(typeof DME !== 'undefined');
+  }
+
+  /** Разрешение на датчики (iOS 13+) — ТОЛЬКО синхронно из обработчика жеста. */
+  requestSensors(): Promise<boolean> {
+    return this.adoptSensors(Input.askSensors());
+  }
+
+  /** ответ на запрос датчиков (askSensors) → этому вводу: да — слушаем движение телефона */
+  adoptSensors(p: Promise<boolean>): Promise<boolean> {
     return p.then((ok) => {
       this.motionGranted = ok;
       if (ok) this.listenMotion();
