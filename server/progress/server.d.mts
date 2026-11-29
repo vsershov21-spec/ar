@@ -7,7 +7,7 @@ export interface ProgressServerOptions {
   origins?: string[];
   adminToken?: string;
   now?: () => number;
-  rate?: { ip?: number; writes?: number; admin?: number; events?: number };
+  rate?: { ip?: number; writes?: number; admin?: number; events?: number; eventIp?: number };
 }
 export interface ProgressServer {
   server: Server;
