@@ -138,4 +138,24 @@ describe('AR-04: CardTracker — слушатели и камера по цик�
     tr.stop();
     expect(vis).toBe(0);
   });
+  it('ARCH-09/AR-07: stop() пока камера открывается — поток, пришедший позже, остановлен, воркер не создан', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const tr = new CardTracker(root);
+    let release: () => void = () => undefined;
+    const gum = navigator.mediaDevices.getUserMedia as unknown as (c: MediaStreamConstraints) => Promise<unknown>;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: (c: MediaStreamConstraints) => new Promise((res) => (release = () => res(gum(c)))) },
+    });
+    const started = tr.start(); // «На карту»: камера ещё открывается (холодный старт на Android — 1–3 с)
+    await Promise.resolve();
+    tr.stop(); // ребёнок сразу нажал «Мой дом»
+    release();
+    await started;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tracks.filter((t) => t.readyState === 'live')).toHaveLength(0);
+    expect(workers).toHaveLength(0);
+    expect((tr as unknown as { running: boolean }).running).toBe(false);
+  });
 });

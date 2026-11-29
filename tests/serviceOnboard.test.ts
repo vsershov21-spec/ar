@@ -133,6 +133,37 @@ describe('онборд Самоката', () => {
     expect(sent.at(-1)!.props.at).toBe('end');
   });
 
+  it('ARCH-12: финал не держит телефон бодрым — «активность» только первые 15 с, без касаний 45 с — закрывается сам', () => {
+    let act = 0;
+    const { h } = host({ activity: () => void act++ });
+    const o = new ServiceOnboard(h);
+    o.open('samokat');
+    toEnd();
+    expect(o.stage).toBe('end');
+    vi.advanceTimersByTime(ServiceOnboard.KEEP_FINAL_MS + 100);
+    const n = act;
+    vi.advanceTimersByTime(20_000);
+    expect(act).toBe(n); // телефон может задремать (энергобюджет, лестница тишины)
+    expect(o.active).toBe('samokat');
+    vi.advanceTimersByTime(ServiceOnboard.IDLE_CLOSE_MS);
+    expect(o.active).toBe(null);
+    expect(steps('samokat').at(-1)).toBe('close');
+    expect(sent.at(-1)!.props.at).toBe('end');
+  });
+
+  it('ARCH-12: касание в финале откладывает автозакрытие', () => {
+    const { h, root } = host();
+    const o = new ServiceOnboard(h);
+    o.open('samokat');
+    toEnd();
+    vi.advanceTimersByTime(ServiceOnboard.IDLE_CLOSE_MS - 1000);
+    (root.querySelector('[data-k^="tile:"]') as HTMLElement).click();
+    vi.advanceTimersByTime(ServiceOnboard.IDLE_CLOSE_MS - 1000);
+    expect(o.active).toBe('samokat');
+    vi.advanceTimersByTime(2000);
+    expect(o.active).toBe(null);
+  });
+
   it('× посреди — событие close с шагом, таймеры не срабатывают, кот возвращается на место', () => {
     const { h, root, shifts } = host();
     const o = new ServiceOnboard(h);
