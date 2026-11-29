@@ -24,8 +24,9 @@
 
    `scripts/release/promote-release.sh`: коммит должен быть в истории `origin/main`, а текущий `release` — его предком
    (только fast-forward, без `--force`); в отдельном worktree на этом коммите — **полные проверки**: `tsc` → весь
-   `vitest` последовательно → `npm run build` → `npm run e2e:pilot`. Красное — стоп, `release` не трогается.
-   Зелёное — `git push origin <коммит>:refs/heads/release`.
+   `vitest` последовательно → `npm run build` → дымовая проверка сборки /mvp (`release-smoke`) → `npm run e2e:pilot`.
+   Красное — стоп, `release` не трогается. Зелёное — `git push origin <коммит>:refs/heads/release` и тег
+   `pilot-<UTC>` (по тегам `release:rollback` находит прошлые выпуски) с хэшем кода /mvp.
 4. Сервер (ar-update, раз в 2 мин) видит новый коммит `release` и собирает /mvp. Первая сборка нового коммита
    release — `npm ci` + сборка ~5–15 мин; дальше push в `main` /mvp не пересобирает (берёт готовое из кэша).
 5. Проверка, что вышло (из песочницы сайт не виден — задачей ar-auto):
@@ -41,9 +42,12 @@
    Метку видно и в браузере: исходный код страницы → `ar-build`.
 6. Продакт проходит чек-лист на iPhone уже на `/mvp/`.
 
-**Откат пилота** — `release` только догоняет `main`, поэтому откат = выпуск: `git revert` в `main` → проверки →
-`npm run release:promote`. Срочно (без пересборки) — переключить симлинк релиза на сервере (`docs/DEPLOY.md`
-«Логи и откат»; имена релизов `<main>-r<release>`).
+**Откат пилота** (OPS-02, подробно — [RUNBOOK.md](RUNBOOK.md) «Откат»):
+- на сервере (vershov-commander, секунды): `ar-rollback prev` — /mvp на прошлую сборку из кэша, файл `/srv/ar/HOLD`
+  держит её, таймер не перезапишет; снять — `ar-rollback --release`;
+- через git (без доступа к серверу, ≤ 2 мин при сборке в кэше): `npm run release:rollback [-- <sha>]` — ветка
+  `release` на прошлый выпуск (`--force-with-lease`), сервер берёт готовую сборку из `release-dist/<sha>`;
+- вперёд после исправления — обычный `npm run release:promote`.
 
 **Hotfix только для пилота** — не коммитить в `release` напрямую: исправление в `main`, затем выпуск. Если `main` уже
 ушёл далеко и выпускать его целиком нельзя — ветка от `release`, исправление, PR в `main`; после влития
@@ -60,17 +64,22 @@ ar-auto: бэкап прежнего скрипта, `bash -n`, пересбор
    `release`) — корень и /lab копируются из текущего релиза, без пересборки.
 2. `release` → своя рабочая копия `/srv/ar/repo-release` → `npm ci` → `AR_EDITIONS=mvp,pilot npm run build` (кэш
    сжатых моделей общий с main) → готовый `dist` в кэш `/srv/ar/release-dist/<sha>` (3 последних).
-3. Релиз `/srv/ar/releases/<main>-r<release>`: `dist` main, `mvp/` заменяется на `mvp/` из release, хэшированные файлы
-   сборки release, которых нет в main (`models/opt/<модель>.<хэш>.glb`, пакеты движений, чанки), докладываются в
-   корень без перезаписи (`cp -an`). Атомарное переключение `current`, хранятся 5 релизов.
-4. Общие ассеты /mvp — из корня, то есть из `main`: модели без хэша, звуки, видео, мишени, Vosk и **озвучка**
-   (`voice/el/manifest.json`, файлы `/srv/ar-extra/voice-el`). Новые записи ElevenLabs доходят до /mvp с ближайшей
-   пересборкой main; реплик, которых нет в коде release, /mvp не просит. Если `main` переименует/удалит
-   нехэшированный файл, который нужен коду release, — /mvp его не найдёт: такие изменения выпускать вместе.
-5. Сборка release упала — /mvp остаётся прежним (дети не видят ни main, ни сломанную сборку), sha помечается
+3. Перед кэшем — дымовая проверка `scripts/build/release-smoke.mjs` (с `AR_REQUIRE_EXTRA=1` в `/etc/ar/ar.env` нет
+   Vosk, озвучки или сжатых моделей = ошибка); пишет `mvp/ar-release.json` (коммит, хэш кода и ассетов).
+4. Релиз `/srv/ar/releases/<main>-r<release>`: `dist` main, `mvp/` — целиком из кэша release (жёсткими ссылками).
+   Атомарное переключение `current`, затем проверка по HTTP (`scripts/deploy/http-smoke.sh`, если задан
+   `AR_SMOKE_URL`): не прошла — симлинк назад, виновник `.failed`. Хранятся 5 релизов.
+5. **Ассеты /mvp — свои** (OPS-01, 30.11): сборка pilot читает их из `/mvp/` (`VITE_ASSET_BASE=/mvp/`), шаг
+   `scripts/build/pilot-assets.mjs` кладёт в `dist/mvp/` снимок модели, озвучки (`voice/el`), Vosk, клипов Meshy,
+   звуков, видео, мишеней — какими они были при сборке release. Push в `main`, новая озвучка в `/srv/ar-extra` и задачи
+   ar-auto до /mvp **не доходят** — только с новым выпуском. Новая озвучка для детей = `npm run release:promote`
+   (тот же коммит не пересобирается: нужен новый коммит main или откат-вперёд). Старые сборки release (до 30.11, без
+   `mvp/ar-release.json`) — по-старому: ассеты из корня, хэшированные файлы докладываются `cp -an`.
+6. Сборка release упала — /mvp остаётся прежним (дети не видят ни main, ни сломанную сборку), sha помечается
    `/srv/ar/release-dist/<sha>.failed`, повторов каждые 2 мин нет; новый коммит release — новая попытка. В
    `/srv/ar/update.log` — «ВНИМАНИЕ: release … не собрался».
-6. Ветки `release` нет — всё как до 26.11 (/mvp из main).
+7. Сборка main упала — корень и /lab остаются прежними, `main-<sha>.failed` (без повторов), шаг release выполняется
+   (OPS-04). Файл `/srv/ar/HOLD` — ручное управление (RUNBOOK). Ветки `release` нет — всё как до 26.11 (/mvp из main).
 
 Тест логики — `tests/arUpdate.test.ts` (локальный bare-репо вместо GitHub, фиктивная сборка).
 
