@@ -50,6 +50,8 @@ export const QUICK_TEXT = {
  * Бандл всё же пришёл позже дедлайна — заставка возвращается к кнопке (камера — по новому нажатию, без дубля).
  */
 export const BOOT_MS = 15_000;
+// AR-16: на медленной сети (navigator.connection.effectiveType) дедлайн длиннее — 3G 40 с, 2G 60 с: бандл (three +
+// приложение) на 3G за 15 с может не успеть, и ребёнок видел «Кот не проснулся» при живой загрузке
 /** DOMContentLoaded был, а бандл так и не отметился (упал при исполнении модулей) — через столько мс экран сбоя */
 export const BOOT_GRACE_MS = 3_000;
 
@@ -290,7 +292,8 @@ function busy(on){cta.classList.toggle('busy',on);cta.disabled=on;txt.textConten
 Q.busy=busy;
 function sync(){if(chk){cta.classList.toggle('q-off',!chk.checked);cta.setAttribute('aria-disabled',chk.checked?'false':'true');if(chk.checked)need.classList.add('hidden')}}
 if(chk){chk.addEventListener('change',sync);sync()}
-var sheet=el.querySelector('.q-sheet'),fail=el.querySelector('.q-fail'),bootT=0,BOOT=Q.bootMs||${BOOT_MS};
+var ect=(navigator.connection||{}).effectiveType||'';
+var sheet=el.querySelector('.q-sheet'),fail=el.querySelector('.q-fail'),bootT=0,BOOT=Q.bootMs||(/2g/.test(ect)?${BOOT_MS * 4}:ect==='3g'?${Math.round((BOOT_MS * 8) / 3)}:${BOOT_MS});
 function sheetOpen(){return !sheet.classList.contains('hidden')}
 function go(retry){if(sheetOpen()||Q.failed)return;ctx();motion();Q.cam=camera();busy(true);hatch();
  if(Q.cam)Q.cam.then(function(r){if(r.error&&!Q.ready&&!Q.failed)Q.denied(r.error,retry)});
