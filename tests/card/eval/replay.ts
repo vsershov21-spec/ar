@@ -215,9 +215,9 @@ function feed(s: AnySession, out: PipelineOut, capQ: THREE.Quaternion | null, no
 /** задержка камеры, которую сейчас считает сессия (прежняя версия — постоянная CardTracker.camLatMs) */
 const latOf = (s: AnySession, def: number) => (typeof s.camLatMs === 'number' ? s.camLatMs : def);
 
-function sendFrame(pipe: CardPipeline, clip: EvalClip, s: CardSession, hi: Uint8ClampedArray, req: ReturnType<CardSession['request']>, crop: CropIn | null, reset: boolean) {
+function sendFrame(pipe: CardPipeline, clip: EvalClip, s: CardSession, hi: Uint8ClampedArray, req: ReturnType<CardSession['request']>, crop: CropIn | null, reset: boolean, tMs: number) {
   const rgba = clip.hiK === 1 ? hi : downsample(hi, clip.w * clip.hiK, clip.h * clip.hiK, clip.hiK);
-  return pipe.process({ rgba, w: clip.w, h: clip.h, focal: s.K.f, lock: req.lock, hint: req.hint, hintRadius: req.hintRadius, rot: req.rot, lostMs: req.lostMs, verify: clip.verify !== false, crop, reset });
+  return pipe.process({ rgba, w: clip.w, h: clip.h, focal: s.K.f, lock: req.lock, hint: req.hint, hintRadius: req.hintRadius, rot: req.rot, lostMs: req.lostMs, verify: clip.verify !== false, crop, reset, t: tMs });
 }
 
 /**
@@ -248,7 +248,7 @@ export async function oracleQuads(clip: EvalClip, camLatMs = 33): Promise<(Quad 
     if (!hi) break;
     const capQ = gyro.at(t - latOf(s, camLatMs) / 1000);
     const req = s.request(t * 1000, capQ);
-    const out = sendFrame(pipe, clip, s, hi, req, crop.pick(clip, hi, s, prevQuad, nextDetect, t * 1000), reset);
+    const out = sendFrame(pipe, clip, s, hi, req, crop.pick(clip, hi, s, prevQuad, nextDetect, t * 1000), reset, t * 1000);
     reset = false;
     if (!out) {
       raw.push(null);
@@ -419,7 +419,7 @@ export async function replayClip(clip: EvalClip, o: ReplayOpts = {}): Promise<Cl
         const shownAt = clip.frameTime(shown);
         const capQ = gyro.at(shownAt - latOf(s, camLat * 1000) / 1000);
         const req = s.request(t * 1000, capQ);
-        const out = sendFrame(pipe, clip, s, hi, req, crop.pick(clip, hi, s, prevQuad, nextDetect, t * 1000), reset);
+        const out = sendFrame(pipe, clip, s, hi, req, crop.pick(clip, hi, s, prevQuad, nextDetect, t * 1000), reset, t * 1000);
         reset = false;
         if (out) {
           cpu.push(out.ms);

@@ -93,7 +93,7 @@ describe('стенд записей: части', () => {
     const r = focalFromQuads(quads, 90, 160, 150, 420)!;
     expect(Math.abs(r.f - 240) / 240).toBeLessThan(0.02);
     expect(poseFromQuad(quads[5], { f: r.f, cx: 90, cy: 160 })!.err).toBeLessThan(0.3);
-  });
+  }, 60_000); // синтетика 12 клипов: на загруженном CI дольше 5 с по умолчанию
 
   it('зона номера — нижние 60 % карты; пикселизация трогает только её', () => {
     const w = 200, h = 140;

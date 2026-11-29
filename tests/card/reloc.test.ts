@@ -35,13 +35,13 @@ function run(tex: Tex) {
   // до посадки: карта слева, проверка «Сбер» (как CardTracker: фрагмент в большем разрешении)
   for (; i < 10; i++) {
     const s = scene(tex, -0.24, i);
-    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: false, verify: true, crop: { img: s.hi, x0: 0, y0: 0, w: s.lo.w, h: s.lo.h } });
+    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: false, verify: true, t: i * 66, crop: { img: s.hi, x0: 0, y0: 0, w: s.lo.w, h: s.lo.h } });
     if (out?.quad) last = out.quad as Quad;
   }
   // посадка (lock) — ещё пара кадров на месте
   for (let k = 0; k < 3; k++, i++) {
     const s = scene(tex, -0.24, i);
-    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: true, verify: true });
+    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: true, verify: true, t: i * 66 });
     if (out?.quad) last = out.quad as Quad;
   }
   expect(last).not.toBeNull();
@@ -50,7 +50,7 @@ function run(tex: Tex) {
   let relocated = -1, nearTruth = false;
   for (let k = 0; k < 14; k++, i++) {
     const s = scene(tex, 0.24, i);
-    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: true, hint, hintRadius: 0.6, lostMs: 600 + k * 66, verify: true, crop: { img: s.hi, x0: 0, y0: 0, w: s.lo.w, h: s.lo.h } });
+    const out = pipe.process({ rgba: s.lo.rgba, w: s.lo.w, h: s.lo.h, focal: s.focal, lock: true, hint, hintRadius: 0.6, lostMs: 600 + k * 66, verify: true, t: i * 66, crop: { img: s.hi, x0: 0, y0: 0, w: s.lo.w, h: s.lo.h } });
     if (out?.relocated && relocated < 0) {
       relocated = k;
       nearTruth = Math.abs(center(out.quad!) - center(s.truth)) < 0.15 * quadDiag(s.truth);

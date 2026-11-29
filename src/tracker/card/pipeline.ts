@@ -10,6 +10,11 @@ import { alignQuad, quadDiag, quadDistance, type Quad } from './geometry';
 export interface PipelineIn {
   /** номер кадра (главный поток сопоставляет ответ с ориентацией телефона в момент съёмки) */
   id?: number;
+  /**
+   * Время кадра, мс, для пауз между проверками «карта Сбера» (verifier PRE_MS/POST_MS). Стенд card:eval передаёт время
+   * клипа — результат не зависит от загрузки машины (CI падал: при медленном прогоне проверок было меньше). Нет — часы.
+   */
+  t?: number;
   rgba: Uint8ClampedArray;
   w: number;
   h: number;
@@ -99,7 +104,7 @@ export class CardPipeline {
     let tv = 0;
     if (m.verify !== false) {
       const t0 = now();
-      out.ver = this.ver.step(det, r, { rgba: m.rgba, w: m.w, h: m.h }, { f: m.focal, cx: m.w / 2, cy: m.h / 2 }, now(), m.crop ?? null);
+      out.ver = this.ver.step(det, r, { rgba: m.rgba, w: m.w, h: m.h }, { f: m.focal, cx: m.w / 2, cy: m.h / 2 }, m.t ?? now(), m.crop ?? null);
       tv = now() - t0;
       out.ms += tv;
     }

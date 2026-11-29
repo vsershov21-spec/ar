@@ -55,7 +55,7 @@ function run(spec: [Label, number][]): StepOut[] {
       const m = media[label][i % 3];
       const before = sess.state;
       const req = sess.request(t, null);
-      const r = pipe.process({ rgba: m.lo.rgba, w: m.lo.w, h: m.lo.h, focal: m.focal, verify: true, ...req, crop: { img: m.hi, x0: 0, y0: 0, w: m.lo.w, h: m.lo.h } });
+      const r = pipe.process({ rgba: m.lo.rgba, w: m.lo.w, h: m.lo.h, focal: m.focal, verify: true, ...req, t, crop: { img: m.hi, x0: 0, y0: 0, w: m.lo.w, h: m.lo.h } });
       if (!r) continue;
       const st = sess.onResult(r, null, t, NaN, t);
       if (st.found) s.found++;
