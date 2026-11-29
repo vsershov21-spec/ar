@@ -10,6 +10,7 @@
 npm run e2e:pilot                         # сборка pilot (dist/mvp) + все сценарии, ~17 мин
 npm run e2e:pilot -- --no-build           # без сборки (dist/mvp уже собран)
 npm run e2e:pilot -- --no-build --only 03,05_home   # только сценарии с такими префиксами/подстроками
+E2E_QUALITY=low npm run e2e:pilot -- --only 13_attr  # уровень качества страницы (по умолчанию high — зафиксирован; auto — регулятор по FPS)
 npm run e2e:pilot -- --headful            # с окном
 ```
 

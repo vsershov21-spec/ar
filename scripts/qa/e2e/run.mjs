@@ -9,6 +9,9 @@
 //   npm run e2e:pilot -- --no-build         — без сборки (dist/mvp уже есть)
 //   npm run e2e:pilot -- --only 01,03       — только сценарии с такими префиксами / подстроками имени
 //   npm run e2e:pilot -- --headful          — с окном
+//   E2E_QUALITY=low npm run e2e:pilot ...   — уровень качества страницы (по умолчанию high — зафиксирован, без регулятора
+//                                             по FPS: на программной отрисовке он снижал качество от загрузки машины);
+//                                             auto — регулятор как на телефоне (src/core/perf.ts)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';

@@ -1,6 +1,7 @@
 // Скрипт до загрузки страницы (page.evaluateOnNewDocument): стенд QA, scripts/qa/run.mjs.
 //  - управляемое ускорение времени: window.__qaSetK(k) — performance.now / Date.now / setTimeout / setInterval идут в k раз быстрее
 //    (по умолчанию ×1: трекер и посадка — в реальном времени; ускоряем только «тишину»);
+//  - уровень качества зафиксирован: window.__qaQuality (opts.quality, по умолчанию high; 'auto' — регулятор по FPS);
 //  - ловушки ошибок: error, unhandledrejection, длинные задачи главного потока;
 //  - камера: обёртка getUserMedia — window.__qaCam.cover(true) подменяет видео камеры кадром «стол без карты»
 //    (как будто ребёнок убрал карту), cover(false) — возвращает камеру; __qaDenyCam — запрет камеры.
@@ -17,6 +18,8 @@ export function qaPrelude(opts) {
   let K = 1, vBase = real.now(), rBase = vBase, dvBase = real.date(), drBase = dvBase;
   performance.now = () => vBase + (real.now() - rBase) * K;
   Date.now = () => dvBase + (real.date() - drBase) * K;
+  // уровень качества (src/app.ts, docs/PERF.md): на стенде — зафиксирован (по умолчанию high), 'auto' — регулятор по FPS
+  window.__qaQuality = opts.quality ?? 'high';
   window.__qaSetK = (k) => {
     vBase = performance.now();
     rBase = real.now();

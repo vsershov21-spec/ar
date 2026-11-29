@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 // Сценарии E2E пилота (docs/qa/E2E.md). Каждый — { name, title, timeout (с), allow (доп. белый список), fn(t) }.
 // t: browser, server, out, log, note, track(P) — страницы, которые прогон проверит на ошибки и снимет на провале.
 import { openPhone, toPlay, sleep, watchTexts, catalogItems, pick, SETTLED, catBox, swipe, longPress, events, tapChip } from './lib.mjs';
@@ -1156,7 +1158,7 @@ export const TESTS = [
           const s = c.object.getWorldScale(new V()).y || 1;
           const mm = window.__app.stage.cfg.height * 85.6;
           const pen = c.propPen(2);
-          const r = { ph: st.phase, scale: +(po.getWorldScale(new V()).y / s).toFixed(2), pen: pen ? +(pen.depth * mm).toFixed(2) : 0, part: pen?.part ?? '' };
+          const r = { q: window.__app.quality.name, ph: st.phase, scale: +(po.getWorldScale(new V()).y / s).toFixed(2), pen: pen ? +(pen.depth * mm).toFixed(2) : 0, part: pen?.part ?? '' };
           if (st.id === 'skate_show') {
             r.deck = +(c.skateDbg.deck * mm).toFixed(1);
             r.onDeck = c.skateDbg.onDeck;
@@ -1174,6 +1176,7 @@ export const TESTS = [
         await sleep(150);
       }
       t.note(`${act}: кадров ${fr.length}, ${JSON.stringify(fr.filter((_, i) => i % 6 === 0))}`);
+      if (process.env.E2E_DUMP) fs.writeFileSync(path.join(t.out, `13_attr_${cat}.frames.json`), JSON.stringify(fr));
       assert(fr.length >= 8, `предмет виден в ${fr.length} кадрах`);
       const pen = Math.max(...fr.map((f) => f.pen));
       assert(pen <= 2, `проникновение предмета ${pen} мм (${fr.find((f) => f.pen === pen)?.part})`);
