@@ -12,6 +12,8 @@
 //   E2E_QUALITY=low npm run e2e:pilot ...   — уровень качества страницы (по умолчанию high — зафиксирован, без регулятора
 //                                             по FPS: на программной отрисовке он снижал качество от загрузки машины);
 //                                             auto — регулятор как на телефоне (src/core/perf.ts)
+//   E2E_DUMP=1 [E2E_DBG=1]                  — 13_attr: все кадры предмета в bench-out/e2e/13_attr_<кот>.frames.json (DBG — клип,
+//                                             выталкивание, недолёт IK, глубина по частям)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';

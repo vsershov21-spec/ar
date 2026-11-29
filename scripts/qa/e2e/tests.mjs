@@ -1158,7 +1158,7 @@ export const TESTS = [
           const s = c.object.getWorldScale(new V()).y || 1;
           const mm = window.__app.stage.cfg.height * 85.6;
           const pen = c.propPen(2);
-          const r = { q: window.__app.quality.name, ph: st.phase, scale: +(po.getWorldScale(new V()).y / s).toFixed(2), pen: pen ? +(pen.depth * mm).toFixed(2) : 0, part: pen?.part ?? '' };
+          const r = { dbg: (window.__e2eDbg ? { clip: c.clips.cur.id, prev: c.clips.prev?.id, push: +((c.gripDbg?.push ?? 0) * mm).toFixed(2), gp: +((c.gripDbg?.pen ?? 0) * mm).toFixed(2), miss: +((c.holdDbg?.miss ?? 0) * mm).toFixed(1), str: +(c.holdDbg?.stretch ?? 1).toFixed(3), t: +st.t.toFixed(2), wait: c.act?.wait, alive: c.aliveDbg?.w, lift: c.groundDbg?.lift, pos: c.object.position.toArray().map((v) => +v.toFixed(3)), byPart: pen?.byPart, bone: pen?.bone } : undefined), q: window.__app.quality.name, ph: st.phase, scale: +(po.getWorldScale(new V()).y / s).toFixed(2), pen: pen ? +(pen.depth * mm).toFixed(2) : 0, part: pen?.part ?? '' };
           if (st.id === 'skate_show') {
             r.deck = +(c.skateDbg.deck * mm).toFixed(1);
             r.onDeck = c.skateDbg.onDeck;

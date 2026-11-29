@@ -20,6 +20,7 @@ export function qaPrelude(opts) {
   Date.now = () => dvBase + (real.date() - drBase) * K;
   // уровень качества (src/app.ts, docs/PERF.md): на стенде — зафиксирован (по умолчанию high), 'auto' — регулятор по FPS
   window.__qaQuality = opts.quality ?? 'high';
+  if (opts.dbg) window.__e2eDbg = true;
   window.__qaSetK = (k) => {
     vBase = performance.now();
     rBase = real.now();

@@ -145,7 +145,7 @@ export async function openPhone(browser, server, o = {}) {
     if (r.failure()?.errorText === 'net::ERR_ABORTED') return; // отменённые загрузки (смена кота, уход со страницы)
     errors.push({ kind: 'requestfailed', text: `${u} ${r.failure()?.errorText}`, at: Date.now() });
   });
-  await page.evaluateOnNewDocument(qaPrelude, { clear: false, denyCam: !!o.denyCam, tableUrl: '', quality: o.quality ?? process.env.E2E_QUALITY ?? 'high' });
+  await page.evaluateOnNewDocument(qaPrelude, { clear: false, denyCam: !!o.denyCam, tableUrl: '', dbg: !!process.env.E2E_DBG, quality: o.quality ?? process.env.E2E_QUALITY ?? 'high' });
   await page.evaluateOnNewDocument(textWatcher);
   // воронка пачками (OPS-10): в e2e пачка уходит в тот же такт — сценарии читают события сразу после действия
   await page.evaluateOnNewDocument(() => {
